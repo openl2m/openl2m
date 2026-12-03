@@ -49,8 +49,8 @@ except ImportError:
     )
 
 # if you change this version, also change it in docs/conf.py and docs/releases/<version> !!!
-VERSION = "4.3-BETA"
-VERSION_DATE = "TBD"
+VERSION = "4.3"
+VERSION_DATE = "2026-12-03"
 
 # Hostname
 HOSTNAME = platform.node()

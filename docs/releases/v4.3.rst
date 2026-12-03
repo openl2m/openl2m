@@ -6,9 +6,9 @@ Version 4.3
 
 **Version 4.3 highlights:**
 
-- v4.3 supports Django v6.1.
+- v4.3 supports Django v6.1 and Python v3.15
 - add option for pre-login menu items.
-- changes mail server configuration to MAILERS (per Django 6.1+).
+- changes mail server configuration to MAILERS (per Django 6.1+). SEE BELOW!
 - several SNMP parsing error fixes.
 - fix in AOS-CX api driver setting PVID on trunk ports.
 
@@ -95,13 +95,14 @@ New Configuration Options
 Version 4.3
 -----------
 
-Release Date: TBD
+Release Date: 2026-12-03
 
 * standardize internals to "ipv4_xxx" and "ipv6_xxx"
 * add pre-login menu option, see configuration.py updates above.
-* update to Django 6.1
+* update to Django v6.1
+* add support for Python v3.15
 * move the new Django MAILERS setting, see above.
-* update various packages (Gunicorn, DRF, netmiko, pysnmp, others...)
+* update various packages (Gunicorn, DRF, netmiko, pysnmp, ezsnmp, others...)
 
 Bug fixes:
 
@@ -111,3 +112,5 @@ Bug fixes:
 * fix IPv6 ND parsing in the HPE Comware REST API driver.
 * fix show IPv6 in lower case if configured.
 * fix spacing if showing IPv6 link-local address.
+* fix not reading PoE port info if no PSE in HPE Comware REST api driver.
+* fix failure to read IRF members and VRF info in HPE Comware REST api driver.
