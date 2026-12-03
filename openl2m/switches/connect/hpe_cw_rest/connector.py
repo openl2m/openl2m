@@ -630,6 +630,11 @@ class HPECwRestConnector(RESTConnector):
         Get all (possible) hardware info, stacking details, etc.
         return True if success, and False if not
         """
+        dprint("HPECwRestConnector.get_my_hardware_details()")
+
+        if not self._open_device():
+            return False
+
         #
         # some hardware info
         #
@@ -689,6 +694,9 @@ class HPECwRestConnector(RESTConnector):
         # save driver info to database
         self.save_driver_info()
 
+        # to prevent the device from running out of REST ticket resources, close REST session
+        self._close_device()
+
         return True
 
     def check_my_device_health(self):
@@ -696,6 +704,9 @@ class HPECwRestConnector(RESTConnector):
         Here are check IRF stacking, which is typically not handled by general purpose snmp monitoring tools.
         """
         dprint("HPECwRestConnector().check_my_device_health()")
+
+        if not self._open_device():
+            return False
 
         # check health of the IRF stack
         #
@@ -741,10 +752,19 @@ class HPECwRestConnector(RESTConnector):
             self.add_more_info(category="IRF Info", name="Status", value=irf_status)
             self.add_more_info(category="IRF Info", name="Members", value=irf_member_count)
 
+        # to prevent the device from running out of REST ticket resources, close REST session
+        self._close_device()
+
+
     def get_my_vrfs(self):
         #
         # read VRF info
         #
+        dprint("HPECwRestConnector().get_my_vrfs()")
+
+        if not self._open_device():
+            return False
+
         vrfs = self._get(path="L3vpn/L3vpnVRF")
         if vrfs:
             # dprint(f"\n\nVRFs:\n{pprint.pformat(vrfs)}\n")
@@ -777,6 +797,10 @@ class HPECwRestConnector(RESTConnector):
                         vrf = self.get_vrf_by_name(name=member["VRF"])
                         if vrf:
                             vrf.add_interface(if_name=iface.name)
+
+        # to prevent the device from running out of REST ticket resources, close REST session
+        self._close_device()
+
 
     def get_my_client_data(self) -> bool:
         """
@@ -1167,11 +1191,13 @@ class HPECwRestConnector(RESTConnector):
         params = {
             "index": f"IfIndex={interface.key}",
         }
+
         # body data
         data = {
             "IfIndex": int(interface.key),
             "AdminStatus": status,
         }
+
         try:
             resp = self._put(path="Ifmgr/Interfaces", params=params, data=json.dumps(data))
             self._close_device()
@@ -1208,6 +1234,9 @@ class HPECwRestConnector(RESTConnector):
         # interface.admin_status = new_state
         dprint(f"HPECwRestConnector.set_interface_description() for {interface.name} to '{description}'")
 
+        if not self._open_device():
+            return False
+
         if description:
             new_description = description
         else:
@@ -1222,14 +1251,12 @@ class HPECwRestConnector(RESTConnector):
         params = {
             "index": f"IfIndex={interface.key}",
         }
+
         # body data
         data = {
             "IfIndex": int(interface.key),
             "Description": new_description,
         }
-
-        if not self._open_device():
-            return False
 
         try:
             resp = self._put(path="Ifmgr/Interfaces", params=params, data=json.dumps(data))
@@ -1263,6 +1290,9 @@ class HPECwRestConnector(RESTConnector):
             True on success, False on error and set self.error variables
         """
         dprint(f"HPECwRestConnector.set_interface_poe_status() for {interface.name} to {new_state}")
+
+        if not self._open_device():
+            return False
 
         if not interface.poe_entry:
             # this should never happen!
@@ -1300,9 +1330,6 @@ class HPECwRestConnector(RESTConnector):
             "AdminEnable": status,  # True=PoE enabled, False=disabled
         }
 
-        if not self._open_device():
-            return False
-
         # go set PoE state
         try:
             resp = self._put(path="PoE/Ports", params=params, data=json.dumps(data))
@@ -1332,6 +1359,9 @@ class HPECwRestConnector(RESTConnector):
             f"HPECwRestConnector().set_interface_untagged_vlan() port {interface.name} to {new_vlan_id} ({type(new_vlan_id)})"
         )
 
+        if not self._open_device():
+            return False
+
         # validate new vlan
         new_vlan = self.get_vlan_by_id(new_vlan_id)
         if not new_vlan:
@@ -1352,9 +1382,6 @@ class HPECwRestConnector(RESTConnector):
             "IfIndex": int(interface.key),
             "PVID": new_vlan_id,  # valid vlan id's
         }
-
-        if not self._open_device():
-            return False
 
         try:
             resp = self._put(path="Ifmgr/Interfaces", params=params, data=json.dumps(data))
@@ -1393,6 +1420,9 @@ class HPECwRestConnector(RESTConnector):
             f"HPECwRestConnector.set_interface_vlans() for {interface.name} to untagged {untagged_vlan}, tagged {tagged_vlans}, allow_all={allow_all}"
         )
 
+        if not self._open_device():
+            return False
+
         # query string parameters
         params = {
             "index": f"IfIndex={interface.key}",
@@ -1424,9 +1454,6 @@ class HPECwRestConnector(RESTConnector):
                 data['LinkType'] = 2  # 2 = Trunk
             else:
                 dprint("Already Trunk mode!")
-
-        if not self._open_device():
-            return False
 
         # and make the API call for the Access/Trunk setting:
         try:
@@ -1504,6 +1531,9 @@ class HPECwRestConnector(RESTConnector):
         """
         dprint(f"HPECwRestConnector.vlan_create() for vlan {vlan_id} = '{vlan_name}'")
 
+        if not self._open_device():
+            return False
+
         # NO query string parameters
 
         # new vlan attributes in POST body data
@@ -1511,9 +1541,6 @@ class HPECwRestConnector(RESTConnector):
             "ID": vlan_id,
             "Name": vlan_name,
         }
-
-        if not self._open_device():
-            return False
 
         try:
             # create requires a HTTP POST
@@ -1555,6 +1582,9 @@ class HPECwRestConnector(RESTConnector):
             self.error.details = ""
             return False
 
+        if not self._open_device():
+            return False
+
         # edit is a PUT with a query string with the VLAN ID as index
         params = {
             "index": f"ID={vlan_id}",
@@ -1566,9 +1596,6 @@ class HPECwRestConnector(RESTConnector):
             "Name": vlan_name,
             # "Description": not supported...,
         }
-
-        if not self._open_device():
-            return False
 
         try:
             # create requires a HTTP POST
@@ -1609,13 +1636,13 @@ class HPECwRestConnector(RESTConnector):
             self.error.details = ""
             return False
 
+        if not self._open_device():
+            return False
+
         # this is a simple HTTP DELETE call, with vlan ID as query string parameter
         params = {
             "index": f"ID={vlan_id}",
         }
-
-        if not self._open_device():
-            return False
 
         try:
             success = self._delete(path="VLAN/VLANs", params=params)
