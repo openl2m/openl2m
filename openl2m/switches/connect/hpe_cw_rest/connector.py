@@ -434,35 +434,35 @@ class HPECwRestConnector(RESTConnector):
                         dprint("Unknow API data returned?")
                         dprint(f"PSE Info: {pprint.pformat(pse)}")
 
-            # PoE Ports
-            # Note: this API point on gives ports that are using PoE,
-            # NOT ports that are capable of PoE!
-            PoEPorts = self._get(path="PoE/Ports")
-            if PoEPorts:
-                for port in PoEPorts["Ports"]:
-                    dprint(f"\nPOE-PORT: {pprint.pformat(port)}")
-                    # get the interface from IfIndex:
-                    iface = self.get_interface_by_key(key=port['IfIndex'])
-                    if iface:
-                        if "AdminEnable" in port:
-                            admin_status = port["AdminEnable"]
-                        else:
-                            admin_status = POE_PORT_ADMIN_ENABLED
-                        poe = PoePort(index=port["IfIndex"], admin_status=admin_status)
-                        # set various values found:
-                        poe.pse_id = int(port["PSEID"])  # need for port PoE enable/disable
-                        if "CurrentPower" in port:
-                            # old style does NOT have CurrentPower if no PoE served...
-                            poe.power_consumption_supported = True
-                            poe.power_consumed = int(port["CurrentPower"])  # power consumed in milliWatt
-                            poe.power_available = int(port["PowerLimit"])  # power available in milliWatt
-                            poe.max_power_consumed = int(
-                                port["PeakPower"]
-                            )  # max power drawn since PoE reset, in milliWatt
-                            # "DetectionStatus" matches the SNMP POE mib definitions
-                            poe.detect_status = int(port["DetectionStatus"])
-                        # and assign to interface:
-                        iface.poe_entry = poe
+                # PoE Ports - only if PSE's are found!
+                # Note: this API point gives ports that are using PoE,
+                # NOT ports that are capable of PoE!
+                PoEPorts = self._get(path="PoE/Ports")
+                if PoEPorts:
+                    for port in PoEPorts["Ports"]:
+                        dprint(f"\nPOE-PORT: {pprint.pformat(port)}")
+                        # get the interface from IfIndex:
+                        iface = self.get_interface_by_key(key=port['IfIndex'])
+                        if iface:
+                            if "AdminEnable" in port:
+                                admin_status = port["AdminEnable"]
+                            else:
+                                admin_status = POE_PORT_ADMIN_ENABLED
+                            poe = PoePort(index=port["IfIndex"], admin_status=admin_status)
+                            # set various values found:
+                            poe.pse_id = int(port["PSEID"])  # need for port PoE enable/disable
+                            if "CurrentPower" in port:
+                                # old style does NOT have CurrentPower if no PoE served...
+                                poe.power_consumption_supported = True
+                                poe.power_consumed = int(port["CurrentPower"])  # power consumed in milliWatt
+                                poe.power_available = int(port["PowerLimit"])  # power available in milliWatt
+                                poe.max_power_consumed = int(
+                                    port["PeakPower"]
+                                )  # max power drawn since PoE reset, in milliWatt
+                                # "DetectionStatus" matches the SNMP POE mib definitions
+                                poe.detect_status = int(port["DetectionStatus"])
+                            # and assign to interface:
+                            iface.poe_entry = poe
 
             #
             # get LACP/Port-Channel ports
