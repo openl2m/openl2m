@@ -15,7 +15,8 @@
 HPE Comware REST API Connector
 
 This implements a REST api driver from Comware devices. This follows the API docs outlined
-in the HPE Comware NetConf documentation.
+in the HPE Comware NetConf documentation, as Comware maps it's REST API endpoints directly
+to the underlying NETCONF XML data models.
 
 TO DO:
 - description set to empty string ''
@@ -302,7 +303,7 @@ class HPECwRestConnector(RESTConnector):
         interfaces = self._get(path="Ifmgr/Interfaces")
         if interfaces:
             for i in interfaces["Interfaces"]:
-                # dprint(f"\nINTERFACE: {pprint.pformat(i)}")
+                dprint(f"\nINTERFACE: {pprint.pformat(i)}")
 
                 # as all other references in the API use the IfIndex,
                 # we use 'IfIndex' as the key to this interface, ie. NOT the name!
@@ -355,6 +356,7 @@ class HPECwRestConnector(RESTConnector):
                     iface.type = int(i["ifType"])
 
                 if "PortIndex" in i:
+                    dprint(f"MAPPING ifIndex {i['IfIndex']} to portId {i['PortIndex']}")
                     # this is the "switchport" port-id, meaning this is a real physical port!
                     # this is what is to map Ethernet addresses to an interface,
                     # as that is tracked by the physical switchport, and NOT the "logical" interface
@@ -432,35 +434,35 @@ class HPECwRestConnector(RESTConnector):
                         dprint("Unknow API data returned?")
                         dprint(f"PSE Info: {pprint.pformat(pse)}")
 
-            # PoE Ports
-            # Note: this API point on gives ports that are using PoE,
-            # NOT ports that are capable of PoE!
-            PoEPorts = self._get(path="PoE/Ports")
-            if PoEPorts:
-                for port in PoEPorts["Ports"]:
-                    dprint(f"\nPOE-PORT: {pprint.pformat(port)}")
-                    # get the interface from IfIndex:
-                    iface = self.get_interface_by_key(key=port['IfIndex'])
-                    if iface:
-                        if "AdminEnable" in port:
-                            admin_status = port["AdminEnable"]
-                        else:
-                            admin_status = POE_PORT_ADMIN_ENABLED
-                        poe = PoePort(index=port["IfIndex"], admin_status=admin_status)
-                        # set various values found:
-                        poe.pse_id = int(port["PSEID"])  # need for port PoE enable/disable
-                        if "CurrentPower" in port:
-                            # old style does NOT have CurrentPower if no PoE served...
-                            poe.power_consumption_supported = True
-                            poe.power_consumed = int(port["CurrentPower"])  # power consumed in milliWatt
-                            poe.power_available = int(port["PowerLimit"])  # power available in milliWatt
-                            poe.max_power_consumed = int(
-                                port["PeakPower"]
-                            )  # max power drawn since PoE reset, in milliWatt
-                            # "DetectionStatus" matches the SNMP POE mib definitions
-                            poe.detect_status = int(port["DetectionStatus"])
-                        # and assign to interface:
-                        iface.poe_entry = poe
+                # PoE Ports - only if PSE's are found!
+                # Note: this API point gives ports that are using PoE,
+                # NOT ports that are capable of PoE!
+                PoEPorts = self._get(path="PoE/Ports")
+                if PoEPorts:
+                    for port in PoEPorts["Ports"]:
+                        dprint(f"\nPOE-PORT: {pprint.pformat(port)}")
+                        # get the interface from IfIndex:
+                        iface = self.get_interface_by_key(key=port['IfIndex'])
+                        if iface:
+                            if "AdminEnable" in port:
+                                admin_status = port["AdminEnable"]
+                            else:
+                                admin_status = POE_PORT_ADMIN_ENABLED
+                            poe = PoePort(index=port["IfIndex"], admin_status=admin_status)
+                            # set various values found:
+                            poe.pse_id = int(port["PSEID"])  # need for port PoE enable/disable
+                            if "CurrentPower" in port:
+                                # old style does NOT have CurrentPower if no PoE served...
+                                poe.power_consumption_supported = True
+                                poe.power_consumed = int(port["CurrentPower"])  # power consumed in milliWatt
+                                poe.power_available = int(port["PowerLimit"])  # power available in milliWatt
+                                poe.max_power_consumed = int(
+                                    port["PeakPower"]
+                                )  # max power drawn since PoE reset, in milliWatt
+                                # "DetectionStatus" matches the SNMP POE mib definitions
+                                poe.detect_status = int(port["DetectionStatus"])
+                            # and assign to interface:
+                            iface.poe_entry = poe
 
             #
             # get LACP/Port-Channel ports
@@ -628,6 +630,11 @@ class HPECwRestConnector(RESTConnector):
         Get all (possible) hardware info, stacking details, etc.
         return True if success, and False if not
         """
+        dprint("HPECwRestConnector.get_my_hardware_details()")
+
+        if not self._open_device():
+            return False
+
         #
         # some hardware info
         #
@@ -687,6 +694,9 @@ class HPECwRestConnector(RESTConnector):
         # save driver info to database
         self.save_driver_info()
 
+        # to prevent the device from running out of REST ticket resources, close REST session
+        self._close_device()
+
         return True
 
     def check_my_device_health(self):
@@ -694,6 +704,9 @@ class HPECwRestConnector(RESTConnector):
         Here are check IRF stacking, which is typically not handled by general purpose snmp monitoring tools.
         """
         dprint("HPECwRestConnector().check_my_device_health()")
+
+        if not self._open_device():
+            return False
 
         # check health of the IRF stack
         #
@@ -739,10 +752,19 @@ class HPECwRestConnector(RESTConnector):
             self.add_more_info(category="IRF Info", name="Status", value=irf_status)
             self.add_more_info(category="IRF Info", name="Members", value=irf_member_count)
 
+        # to prevent the device from running out of REST ticket resources, close REST session
+        self._close_device()
+
+
     def get_my_vrfs(self):
         #
         # read VRF info
         #
+        dprint("HPECwRestConnector().get_my_vrfs()")
+
+        if not self._open_device():
+            return False
+
         vrfs = self._get(path="L3vpn/L3vpnVRF")
         if vrfs:
             # dprint(f"\n\nVRFs:\n{pprint.pformat(vrfs)}\n")
@@ -776,6 +798,10 @@ class HPECwRestConnector(RESTConnector):
                         if vrf:
                             vrf.add_interface(if_name=iface.name)
 
+        # to prevent the device from running out of REST ticket resources, close REST session
+        self._close_device()
+
+
     def get_my_client_data(self) -> bool:
         """
         read mac addressess, and lldp neigbor info.
@@ -794,10 +820,19 @@ class HPECwRestConnector(RESTConnector):
         if macs:
             # dprint(pprint.pformat(macs))
             for mac in macs["MacUnicastTable"]:
-                # dprint(f"\nEthernet: {pprint.pformat(mac)}")
+                dprint(f"\nEthernet: {pprint.pformat(mac)}")
+                # returned format:
+                # { 'Aging': True,
+                #   'MacAddress': '54-BF-64-0F-03-D7',
+                #   'PortIndex': 1627,
+                #   'PortName': 'Bridge-Aggregation1',
+                #   'Status': 2,
+                #   'VLANID': 806
+                # },
                 # add this to the known addressess:
-                # this uses PortIndex, which needs to be mapped to IfIndex
+                # this uses PortIndex (ie the physical switchport id), which needs to be mapped to IfIndex
                 if mac["PortIndex"] in self.port_index_to_if_index:
+                    dprint("FOUND PortIndex to IfIndex!")
                     # FIX THIS =====>>>
                     # if_index = self.port_index_to_if_index[mac["PortIndex"]]
                     iface = self._get_interface_by_port_id(port_id=mac["PortIndex"])
@@ -805,7 +840,7 @@ class HPECwRestConnector(RESTConnector):
                         iface.add_learned_ethernet_address(eth_address=mac["MacAddress"], vlan_id=mac["VLANID"])
                 else:
                     # this appears to happen on Aggregate interfaces:
-                    # dprint(f"WARNING: ethernet PortIndex {mac['PortIndex']} unknown, trying PortName...")
+                    dprint(f"WARNING: ethernet PortIndex {mac['PortIndex']} unknown, trying PortName...")
                     if "PortName" in mac:
                         iface = self.get_interface_by_name(name=mac["PortName"])
                         if iface:
@@ -820,45 +855,82 @@ class HPECwRestConnector(RESTConnector):
         if arps:
             # dprint(pprint.pformat(arps))
             for arp in arps["ArpTable"]:
-                # dprint(f"\nARP: {pprint.pformat(arp)}")
+                dprint(f"\nARP: {pprint.pformat(arp)}")
+                # this looks like:
+                # {'ArpType': 0,
+                #  'IfIndex': 1611,
+                #  'IfName': 'M-GigabitEthernet0/0/0',
+                #  'Ipv4Address': '10.194.22.15',
+                #  'MacAddress': 'E4-78-76-1D-57-C8',
+                #  'VrfIndex': 7
+                #  },
+                # OR, if on a physical port:
+                # { 'ArpType': 0,
+                #   'IfIndex': 1626,
+                #   'IfName': 'Vlan-interface806',
+                #   'Ipv4Address': '10.214.126.13',
+                #   'MacAddress': '88-AE-DD-0C-02-D0',
+                #   'PortIfName': 'Bridge-Aggregation1',
+                #   'PortIndex': 1627,
+                #   'VLANID': 806,
+                #   'VrfIndex': 3
+                # },
+                # IfIndex is the key into our Interfaces() list.
                 # some devices return an "IfName", but not all!
                 # some devices ARP return a "VrfIndex", we can then map a VLAN to a VRF.
-                vrf_name = ""
-                if "VrfIndex" in arp:
-                    dprint("  Looking for VRF!")
-                    vrf = self.get_vrf_by_index(index=int(arp["VrfIndex"]))
-                    if vrf:
-                        dprint("  Found VRF: {vrf.name}")
-                        vrf_name = vrf.name
 
                 # some entries have vlan id:
-                vlan_id = -1
-                if "VLANID" in arp:
-                    vlan_id = int(arp["VLANID"])
+                # vlan_id = -1
+                # if "VLANID" in arp:
+                #     vlan_id = int(arp["VLANID"])
+                vlan_id = arp.get("VLANID")
+                if not vlan_id:
+                    vlan_id = -1
+
+                # some have VRF info:
+                vrf_name = ""
+                # if "VrfIndex" in arp:
+                #     dprint("  Looking for VRF!")
+                #     vrf = self.get_vrf_by_index(index=int(arp["VrfIndex"]))
+                vrf_index = arp.get("VrfIndex")
+                if vrf_index:
+                     vrf = self.get_vrf_by_index(index=vrf_index)
+                     if vrf:
+                        dprint("  Found VRF: {vrf.name}")
+                        vrf_name = vrf.name
+                        # if we have a vlan, let's see if it's VRF is know yet.
+                        if vlan_id:
+                            dprint("  Trying to adding VRF to VLAN {eth.vlan_id}")
+                            vlan = self.get_vlan_by_id(vlan_id)
+                            if vlan and not vlan.vrf_name:
+                                dprint("  Found Vlan(), adding VRF name!")
+                                vlan.vrf_name = vrf.name
 
                 # IfIndex is the field that maps to the interface
-                if_index = arp["IfIndex"]
+                # if_index = arp["IfIndex"]
                 # except if "PortIndex" exists, then this field points to the physical port
-                # where this eth was heard
-                if "PortIndex" in arp and arp["PortIndex"] in self.port_index_to_if_index:
-                    if_index = self.port_index_to_if_index[arp["PortIndex"]]
+                # where this ethernet address was heard
+                # if "PortIndex" in arp and arp["PortIndex"] in self.port_index_to_if_index:
+                #     if_index = self.port_index_to_if_index[arp["PortIndex"]]
+                port_index = arp.get("PortIndex")
+                if port_index:
+                    if_index = self.port_index_to_if_index.get(port_index)
+                    if not if_index:
+                        if_index = arp.get("IfIndex")
+                else:
+                    if_index = arp.get("IfIndex")
 
-                # find the Interface() from the "IfIndex" field, ie. the Interface().key
-                iface = self.get_interface_by_key(key=if_index)
-                if iface:
-                    dprint(f"  Found interface {iface.name}")
-                    eth = iface.add_learned_ethernet_address(
+                if if_index:
+                    dprint(f"  Found interface index {if_index}")
+                    # we don't care of this fails!
+                    self.add_learned_ethernet_address(
+                        if_name = if_index,
                         eth_address=arp["MacAddress"],
                         ipv4_address=arp["Ipv4Address"],
                         vlan_id=vlan_id,
                         vrf_name=vrf_name,
                     )
-                    if vrf:
-                        dprint("  Trying to adding VRF to VLAN {eth.vlan_id}")
-                        vlan = self.get_vlan_by_id(eth.vlan_id)
-                        if vlan:
-                            dprint("  Found Vlan()!")
-                            vlan.vrf_name = vrf.name
+
                 else:
                     dprint(f"ARP ERROR: Cannot find interface for index {arp['IfIndex']}")
 
@@ -870,6 +942,20 @@ class HPECwRestConnector(RESTConnector):
         if ipv6nd:
             for nd in ipv6nd["NDTable"]:
                 dprint(f"\nND = {pprint.pformat(nd)}")
+
+                # looks like this:
+                # {'AgeTime': 939,
+                #  'IfIndex': 1626,
+                #  'IfName': 'Vlan-interface806',
+                #  'Ipv6Address': 'FE80::C290:1529:F1C2:A1D9',
+                #  'MacAddress': 'AC-1A-3D-79-38-19',
+                #  'PortIfName': 'Bridge-Aggregation1',
+                #  'PortIndex': 1627,
+                #  'State': 2,
+                #  'Type': 3,
+                #  'VLANID': 806,
+                #  'VrfIndex': 3
+                # }
 
                 # some entries have vlan id:
                 vlan_id = -1
@@ -887,17 +973,24 @@ class HPECwRestConnector(RESTConnector):
                             vlan.vrf_name = vrf.name
 
                 # IfIndex is the field that maps to the interface
-                if_index = nd["IfIndex"]
+                # if_index = nd["IfIndex"]
                 # except if "PortIndex" exists, then this field points to the physical port
                 # where this ND was heard
-                if "PortIndex" in nd and nd["PortIndex"] in self.port_index_to_if_index:
-                    dprint(f"  Using PortIndex as interface key: {nd['PortIndex']}")
-                    if_index = self.port_index_to_if_index[nd["PortIndex"]]
+                # if "PortIndex" in nd and nd["PortIndex"] in self.port_index_to_if_index:
+                #     dprint(f"  Using PortIndex as interface key: {nd['PortIndex']}")
+                #     if_index = self.port_index_to_if_index[nd["PortIndex"]]
+                port_index = nd.get("PortIndex")
+                if port_index:
+                    if_index = self.port_index_to_if_index.get(port_index)
+                    if not if_index:
+                        if_index = nd.get("IfIndex")
+                else:
+                    if_index = nd.get("IfIndex")
 
                 # Note: interfaces are saved by the "IfIndex" key.
-                # this also has "VrfIndex", not used at present.
-                if "IfIndex" in nd:
-                    eth = self.add_learned_ethernet_address(
+                if if_index:
+                    # we don't care if this fails!
+                    self.add_learned_ethernet_address(
                         if_name=if_index,
                         eth_address=nd["MacAddress"],
                         vlan_id=vlan_id,
@@ -1098,11 +1191,13 @@ class HPECwRestConnector(RESTConnector):
         params = {
             "index": f"IfIndex={interface.key}",
         }
+
         # body data
         data = {
             "IfIndex": int(interface.key),
             "AdminStatus": status,
         }
+
         try:
             resp = self._put(path="Ifmgr/Interfaces", params=params, data=json.dumps(data))
             self._close_device()
@@ -1139,6 +1234,9 @@ class HPECwRestConnector(RESTConnector):
         # interface.admin_status = new_state
         dprint(f"HPECwRestConnector.set_interface_description() for {interface.name} to '{description}'")
 
+        if not self._open_device():
+            return False
+
         if description:
             new_description = description
         else:
@@ -1153,14 +1251,12 @@ class HPECwRestConnector(RESTConnector):
         params = {
             "index": f"IfIndex={interface.key}",
         }
+
         # body data
         data = {
             "IfIndex": int(interface.key),
             "Description": new_description,
         }
-
-        if not self._open_device():
-            return False
 
         try:
             resp = self._put(path="Ifmgr/Interfaces", params=params, data=json.dumps(data))
@@ -1194,6 +1290,9 @@ class HPECwRestConnector(RESTConnector):
             True on success, False on error and set self.error variables
         """
         dprint(f"HPECwRestConnector.set_interface_poe_status() for {interface.name} to {new_state}")
+
+        if not self._open_device():
+            return False
 
         if not interface.poe_entry:
             # this should never happen!
@@ -1231,9 +1330,6 @@ class HPECwRestConnector(RESTConnector):
             "AdminEnable": status,  # True=PoE enabled, False=disabled
         }
 
-        if not self._open_device():
-            return False
-
         # go set PoE state
         try:
             resp = self._put(path="PoE/Ports", params=params, data=json.dumps(data))
@@ -1263,6 +1359,9 @@ class HPECwRestConnector(RESTConnector):
             f"HPECwRestConnector().set_interface_untagged_vlan() port {interface.name} to {new_vlan_id} ({type(new_vlan_id)})"
         )
 
+        if not self._open_device():
+            return False
+
         # validate new vlan
         new_vlan = self.get_vlan_by_id(new_vlan_id)
         if not new_vlan:
@@ -1283,9 +1382,6 @@ class HPECwRestConnector(RESTConnector):
             "IfIndex": int(interface.key),
             "PVID": new_vlan_id,  # valid vlan id's
         }
-
-        if not self._open_device():
-            return False
 
         try:
             resp = self._put(path="Ifmgr/Interfaces", params=params, data=json.dumps(data))
@@ -1324,6 +1420,9 @@ class HPECwRestConnector(RESTConnector):
             f"HPECwRestConnector.set_interface_vlans() for {interface.name} to untagged {untagged_vlan}, tagged {tagged_vlans}, allow_all={allow_all}"
         )
 
+        if not self._open_device():
+            return False
+
         # query string parameters
         params = {
             "index": f"IfIndex={interface.key}",
@@ -1355,9 +1454,6 @@ class HPECwRestConnector(RESTConnector):
                 data['LinkType'] = 2  # 2 = Trunk
             else:
                 dprint("Already Trunk mode!")
-
-        if not self._open_device():
-            return False
 
         # and make the API call for the Access/Trunk setting:
         try:
@@ -1435,6 +1531,9 @@ class HPECwRestConnector(RESTConnector):
         """
         dprint(f"HPECwRestConnector.vlan_create() for vlan {vlan_id} = '{vlan_name}'")
 
+        if not self._open_device():
+            return False
+
         # NO query string parameters
 
         # new vlan attributes in POST body data
@@ -1442,9 +1541,6 @@ class HPECwRestConnector(RESTConnector):
             "ID": vlan_id,
             "Name": vlan_name,
         }
-
-        if not self._open_device():
-            return False
 
         try:
             # create requires a HTTP POST
@@ -1486,6 +1582,9 @@ class HPECwRestConnector(RESTConnector):
             self.error.details = ""
             return False
 
+        if not self._open_device():
+            return False
+
         # edit is a PUT with a query string with the VLAN ID as index
         params = {
             "index": f"ID={vlan_id}",
@@ -1497,9 +1596,6 @@ class HPECwRestConnector(RESTConnector):
             "Name": vlan_name,
             # "Description": not supported...,
         }
-
-        if not self._open_device():
-            return False
 
         try:
             # create requires a HTTP POST
@@ -1540,13 +1636,13 @@ class HPECwRestConnector(RESTConnector):
             self.error.details = ""
             return False
 
+        if not self._open_device():
+            return False
+
         # this is a simple HTTP DELETE call, with vlan ID as query string parameter
         params = {
             "index": f"ID={vlan_id}",
         }
-
-        if not self._open_device():
-            return False
 
         try:
             success = self._delete(path="VLAN/VLANs", params=params)
@@ -1589,5 +1685,5 @@ class HPECwRestConnector(RESTConnector):
         try:
             return self.get_interface_by_key(key=self.port_index_to_if_index[port_id])
         except Exception as e:
-            dprint(f"Error finding interface for port '{port_id}': {e}")
+            dprint(f"ERROR finding interface for port '{port_id}': {e}")
         return None
