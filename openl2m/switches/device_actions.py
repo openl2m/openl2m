@@ -516,9 +516,7 @@ class DeviceActions:
             f"DeviceActions.interface_tags_edit(group={self.group_id}, switch={self.switch_id}, int={interface_key}, pvid={pvid}, tagged_vlans={tagged_vlans}, allow_all={allow_all})"
         )
 
-        # Note: this method does NOT call _setup() because the original code
-        # did not call user_can_write() — it relies on the tags-edit permission check below.
-        ok, error = self._get_connection()
+        ok, error = self._setup("interface_tags_edit()")
         if not ok:
             return False, error
 
@@ -550,6 +548,14 @@ class DeviceActions:
             return False, error
 
         log.if_name = interface.name
+
+        # per-interface, per-user permission (superuser, or staff if STAFF_ALLOW_TAGS_EDIT):
+        if not interface.can_edit_tags:
+            self._log_error(log, f"Interface {interface.name} 802.1Q vlan edit not allowed!")
+            return self._error_result(
+                "You are not allowed to edit the vlans on this interface!",
+                code=http_status.HTTP_403_FORBIDDEN,
+            )
 
         # call the interface vlan edit function:
         if not self.connection.set_interface_vlans(
