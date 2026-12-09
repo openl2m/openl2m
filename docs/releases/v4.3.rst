@@ -92,6 +92,16 @@ New Configuration Options
   ETH_VENDOR_HOVER = False
 
 
+Version 4.3.1
+-------------
+
+Release Date: TBD
+
+Bug fixes:
+
+* security fix in interface dot1Q tag editing, thanks to Peter Wilfahrt.
+
+
 Version 4.3
 -----------
 
