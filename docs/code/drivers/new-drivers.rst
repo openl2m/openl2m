@@ -38,7 +38,7 @@ Driver classes are loaded from openl2m/switches/connect/connect.py
 
 * Include your driver to connect.py around line 40. E.g.:
 
-.. code-block:: bash
+.. code-block:: python
 
     from switches.connect.snmp.vendors.procurve.constants import *
     from switches.connect.snmp.vendors.procurve.snmp import SnmpConnectorProcurve
@@ -46,7 +46,7 @@ Driver classes are loaded from openl2m/switches/connect/connect.py
 * Now reference your drive in the get_connection_object() function  around line 90,
   add code to call the new vendor class when that vendor is detected. E.g.:
 
-.. code-block:: bash
+.. code-block:: python
 
     if enterprise == ENTERPRISE_ID_HP:
       return SnmpConnectorProcurve(request, group, switch)
@@ -58,34 +58,15 @@ Supporting a new vendor device - Custom
 You can also extend OpenL2M for vendors that support their own API's, such as REST. An example of this Aruba AOS-CX
 devices. To add a customer driver, follow these steps:
 
-**Add  Connector Type**
-
-in /openl2m/switches/constants, add lines similar to the following to the connector type definition:
-
-.. code-block:: bash
-
-  CONNECTOR_TYPE_AOSCX = 2
-  CONNECTOR_TYPE_CHOICES = [
-      ..
-      [CONNECTOR_TYPE_AOSCX, 'Aruba AOS-CX'],
-  ]
-
-After this, you will need to create a new Django "migration" to handle this data field update:
-
-.. code-block:: bash
-
-  python3 manage.py makemigrations
-
-
 **Create the Custom Driver**
 
-In openl2m/switches/connect/, create a sub-directory representing your connector type. Eg. "aruba_aoscx".
+In directory *openl2m/switches/connect/*, create a sub-directory representing your connector type. Eg. "aruba_aoscx".
 Use all lower case, and underscores only.
 
-In this folder you need a __init__.py (copy from somewhere else :-)),
-and a minimum file called connector.py, and likely constants.py
+In this folder you need a *__init__.py* (copy from somewhere else :-)),
+and a minimum file called *connector.py*, and likely *constants.py*
 
-In connector.py, create your new driver class that inherits from the base Connector() class.
+In *connector.py*, create your new driver class that inherits from the base Connector() class, or the RestConnector() if a REST driver.
 Call the class *YourTypeName*Connector()*. Eg. AosCxConnector()
 
 Implement the functions needed to support this device class. At a minimum, you need to create
@@ -94,30 +75,77 @@ Implement the functions needed to support this device class. At a minimum, you n
 
 Optionally, *def get_my_client_data(self)* is needed if you want to provide ethernet and lldp neighbor data.
 
+Set the various *can_xxx* class attributes as needed, see other drivers for examples.
+
+
+**Add Connector Type**
+
+in */openl2m/switches/constants.py*, add lines similar to the following to the connector type definition starting around line 15:
+
+.. code-block:: python
+
+  CONNECTOR_TYPE_AOSCX = 1
+
+and update the named choices starting around line 27:
+
+.. code-block:: python
+
+  CONNECTOR_TYPE_CHOICES = [
+      ..
+      [CONNECTOR_TYPE_AOSCX, 'Aruba AOS-CX'],
+  ]
+
 
 **Call the Customer Driver**
 
 Driver classes are loaded from openl2m/switches/connect/connect.py
 
-* Include your driver to connect.py around line 40. E.g.:
+* Include your driver in *connect.py* starting around line 40. E.g.:
 
-.. code-block:: bash
+.. code-block:: python
 
     from switches.connect.aruba_aoscx.constants import *
     from switches.connect.aruba_aoscx.connector import AosCxConnector
 
-* Now reference your drive in the get_connection_object() function around line 110:
+* Now reference your drive in the get_connection_object() function where the non-SNMP drivers are call, below around line 155:
 
-.. code-block:: bash
+.. code-block:: python
 
   elif switch.connector_type == CONNECTOR_TYPE_ARUBA_AOSCX:
     connection = AosCxConnector(request, group, switch)
+
+
+** Create Database Updates**
+
+After this, you will need to create a new Django "migration" to handle this data field update.
+You will also need to "install" (ie migrate) this update.
+
+.. code-block:: bash
+
+  python3 manage.py makemigrations
+  python3 manage.py migrate
 
 
 **Validate New Devices Using This Driver**
 
 You may need to edit the *clean()* function of the *Switch(models.Model)* class in switches/models.py
 to facilitate checking for the right settings. E.g. an API driver will need a credential profile.
+
+See the function *def clean(self)*, around line 1075, for the AOS-CX example requiring a Netmiko profile:
+
+.. code-block:: python
+
+  elif (
+    self.connector_type
+    in (
+      ...
+        constants.CONNECTOR_TYPE_AOSCX,
+      ...
+    )
+    and not self.netmiko_profile
+  ):
+    raise ValidationError("This Connector needs a Credentials Profile!")
+
 
 
 Customizing the Information Tab
@@ -130,7 +158,7 @@ specific MIB counters you like, or any other data you can get your hands on via 
 
 Here is a hard-coded example. See *snmp/procurve* and *snmp/comware* for additional examples:
 
-.. code-block:: bash
+.. code-block:: python
 
   def _get_vendor_data(self):
       """
