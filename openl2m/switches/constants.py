@@ -20,6 +20,7 @@ CONNECTOR_TYPE_EAPI = 3  # Arista devices via the eAPI
 CONNECTOR_TYPE_HPE_CW7_NC = 4  # HPE Comware 7 NetConf devices
 CONNECTOR_TYPE_HPE_CW_REST = 5  # HPE Comware 7 REST API devices
 CONNECTOR_TYPE_AOS_S_REST = 6  # Aruba AOS-S switches REST API
+CONNECTOR_TYPE_ARUBA_INSTANT_ON_REST = 7    # Aruba Instant-On swithches via undocumented/unsupported REST API
 CONNECTOR_TYPE_COMMANDS_ONLY = 98
 CONNECTOR_TYPE_NAPALM = 99
 CONNECTOR_TYPE_TESTDUMMY = 100
@@ -34,6 +35,7 @@ CONNECTOR_TYPE_CHOICES = [
     [CONNECTOR_TYPE_PYEZ, "Junos (PyEZ)"],
     [CONNECTOR_TYPE_NAPALM, "Napalm"],
     [CONNECTOR_TYPE_TESTDUMMY, "Test Dummy"],
+    [CONNECTOR_TYPE_ARUBA_INSTANT_ON_REST, "Aruba Instant-On"],     # last on purpose.
 ]
 
 # SNMP constants, v1 not supported!

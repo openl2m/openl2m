@@ -1098,6 +1098,7 @@ class Switch(models.Model):
                 constants.CONNECTOR_TYPE_HPE_CW_REST,
                 constants.CONNECTOR_TYPE_EAPI,
                 constants.CONNECTOR_TYPE_COMMANDS_ONLY,
+                constants.CONNECTOR_TYPE_ARUBA_INSTANT_ON_REST,
             )
             and not self.netmiko_profile
         ):

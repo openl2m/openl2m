@@ -30,6 +30,7 @@ from switches.constants import (
     # CONNECTOR_TYPE_HPE_CW7_NC,
     CONNECTOR_TYPE_HPE_CW_REST,
     CONNECTOR_TYPE_AOS_S_REST,
+    CONNECTOR_TYPE_ARUBA_INSTANT_ON_REST,
     CONNECTOR_TYPE_EAPI,
     CONNECTOR_TYPE_PYEZ,
     CONNECTOR_TYPE_COMMANDS_ONLY,
@@ -77,6 +78,7 @@ from switches.connect.snmp.mikrotik.connector import SnmpConnectorMikroTik
 # various other API connectors
 from switches.connect.aruba_aoscx.connector import AosCxConnector
 from switches.connect.aruba_aoss_rest.connector import ArubaAOSsRestConnector
+from switches.connect.aruba_instant_on.connector import ArubaInstantOnConnector
 from switches.connect.arista_eapi.connector import AristaApiConnector
 
 # from switches.connect.hpe_cw7_nc.connector import HPECw7NcConnector
@@ -172,6 +174,10 @@ def get_connection_object(request: HttpRequest, group: SwitchGroup, switch: Swit
     # This is a "custom" Aruba AOS-S switches REST API connector.
     elif switch.connector_type == CONNECTOR_TYPE_AOS_S_REST:
         connection = ArubaAOSsRestConnector(request, group, switch)
+
+    # This is the "custom" Aruba Instant-On connector, using the device REST API.
+    elif switch.connector_type == CONNECTOR_TYPE_ARUBA_INSTANT_ON_REST:
+        connection = ArubaInstantOnConnector(request, group, switch)
 
     # This is the "custom" Junos PyEZ connector, using the device NetConf API.
     elif switch.connector_type == CONNECTOR_TYPE_PYEZ:
