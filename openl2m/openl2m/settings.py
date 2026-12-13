@@ -431,7 +431,16 @@ STATICFILES_DIRS = (os.path.join(BASE_DIR, "project-static"),)
 #
 # Email settings for command-line reports, etc.
 # the new Django MAILERS format, instead of older EMAIL_xxx entries:
-MAILERS = getattr(configuration, "MAILERS", None)
+MAILERS = getattr(configuration, "MAILERS",
+    {
+        "default": {
+            "BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+            "OPTIONS": {
+                "host": "localhost",
+            }
+        }
+    }
+)
 
 # OpenL2M specific mail related entries:
 EMAIL_SUBJECT_PREFIX = getattr(configuration, "EMAIL_SUBJECT_PREFIX", "[OpenL2M-Admin] ")
