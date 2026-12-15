@@ -73,6 +73,7 @@ textfsm
 PyYAML>=6.0
 pipenv
 XlsxWriter>=3.2
+xmltodict
 
 # A REST API framework for Django projects
 # https://www.django-rest-framework.org/community/release-notes/
