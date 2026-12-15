@@ -122,6 +122,7 @@ def debug_response(response: Response, message: str = ""):
 
     # only print when both DEBUG and DEBUG_API are True:
     if not settings.DEBUG or not settings.DEBUG_API:
+        dprint("REST API Debugging OFF")
         return
 
     dprint(
