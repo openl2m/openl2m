@@ -21,6 +21,7 @@ import time
 import ssl
 import sys
 import urllib3
+import xmltodict
 
 from django.conf import settings
 from django.http.request import HttpRequest
@@ -73,6 +74,7 @@ class RESTConnector(Connector):
         self.base_url: str = ""  # base URL (host + base rest uri) of REST queries
         self.cookies: dict = {}  # cookies to add to the request
         self.ssl_session = requests.Session()
+        self._api_data_type = "json"    # most API's return json data, some xml!
 
         # call the base connector init:
         super().__init__(request, group, switch)
@@ -114,6 +116,18 @@ class RESTConnector(Connector):
         dprint(f"RESTConnector()._set_cookies() = {cookies}")
         self.cookies = cookies
 
+    def _set_api_data_type(self, data_type: str):
+        """ set the data type returned by the device API. Typically "json' (default), or xml
+        
+        Args:
+            data_type (str): the type of data expected from the API
+
+        Returns:
+            n/a
+        """
+        dprint(f"RESTConnector()._set_api_data_type() = {data_type}")
+        self._api_data_type = data_type
+        
     #
     # we use the request library, see https://requests.readthedocs.io/en/latest/api/
     #
@@ -133,9 +147,9 @@ class RESTConnector(Connector):
     # DELETE needs to be used to remove an object. It does NOT take request body data.
     #
 
-    def _get(self, path: str = "", uri: str = "", headers: dict | None = None, cookies: dict | None = None, message: str = ""):
+    def _get(self, path: str = "", uri: str = "", headers: dict | None = None, cookies: dict | None = None, message: str = "", allow_redirects=True, add_timing=True):
         """GET a specific REST endpoint and return JSON response.
-        Will return json response or None if error is trapped (most likely because API endpoint does not exist).
+        Will return parsed json/xml response or None if error is trapped (most likely because API endpoint does not exist).
 
         Args:
             path (str) - API path (ie withouth host url and rest base path)
@@ -143,13 +157,15 @@ class RESTConnector(Connector):
             headers (dict) - HTTPS headers to override default headers from login.
             cookies (dict) - cookied to add to the request. If not set, will use self.cookies (if set)
             message (str) - debug message added to debug_reponse()
+            allow_redirects (bool) - if False, do NOT follow 302 redirects.
+            add_timing (bool) - if True (default) and path set, add api call timing the Timing Info for admin views.
 
         Notes:
             - either path or uri argument is needed.
             - https headers dictionary can be passed to the request library as is!
 
         Returns:
-            (json) - json response or None if error is trapped (most likely because API endpoint does not exist).
+            (str) - parsed json/xml response or None if error is trapped (most likely because API endpoint does not exist).
         """
         dprint("RESTConnector()._get()")
 
@@ -175,6 +191,7 @@ class RESTConnector(Connector):
             cookies=cookies,
             verify=self.switch.netmiko_profile.verify_hostkey,
             timeout=settings.REST_CLIENT_TIMEOUT,
+            allow_redirects=allow_redirects,
         )
         read_duration = time.time() - start_time
         if not message:
@@ -187,11 +204,16 @@ class RESTConnector(Connector):
             return None
 
         # we ignore URI's, as these are plentiful for many interface and vlan attributes...
-        if path:
+        if path and add_timing:
             self.add_timing(path, 1, read_duration)
 
         if self.response.status_code == 200 and self.response.text:  # valid return with content!
-            return json.loads(self.response.text)
+            if self._api_data_type == "json":
+                return json.loads(self.response.text)
+            elif self._api_data_type == "xml":
+                return xmltodict.parse(self.response.text)
+            else:   # no known format parsing requested, just return the body data
+                return self.response.text
 
         # 200 without content, or likely 204 - Valid return, but No Content
         return None
