@@ -12,11 +12,15 @@
 # License along with OpenL2M. If not, see <http://www.gnu.org/licenses/>.
 #
 import datetime
-import json
-import traceback
+import re
 import urllib.parse
 
 # This is a custom Aruba Instant-On REST connector based on https://github.com/melle/aruba1830cli
+# and the api endpoint in https://github.com/melle/aruba1830cli/blob/main/ARUBA_1830_API_REFERENCE.md
+#
+# NOTE: this driver was written "because we could write it". This uses an API that is UNSUPPORTED by HPE/Aruba !
+# While we expect this driver to work on all Aruba Instant-On switches, this has only been tested on a 1930 JL680a.
+# You mileage may vary, so test before using on a production switch.
 #
 # Here are how the REST api uses the various HTTP methods (from the REST API docs):
 #
@@ -40,32 +44,18 @@ import urllib.parse
 
 
 from switches.utils import dprint, dvar
-from switches.constants import LOG_TYPE_ERROR, LOG_DEVICE_REST_OPEN, LOG_DEVICE_REST_CLOSE, LOG_DEVICE_REST_GET
+from switches.constants import LOG_TYPE_ERROR, LOG_DEVICE_REST_OPEN
 
 from switches.connect.restconnector import RESTConnector
-from switches.connect.classes import Interface, PoePort, Transceiver, NeighborDevice, StackMember
-from switches.connect.aruba_aoscx.utils import aoscx_parse_duplex
+from switches.connect.classes import Interface, Transceiver
 from switches.connect.constants import (
-    POE_PORT_ADMIN_DISABLED,
-    POE_PORT_ADMIN_ENABLED,
-    VLAN_ADMIN_DISABLED,
     IF_TYPE_VIRTUAL,
     IF_TYPE_ETHERNET,
     IF_TYPE_LAGG,
-    LACP_IF_TYPE_MEMBER,
-    LACP_IF_TYPE_AGGREGATOR,
-    LLDP_CHASSIC_TYPE_ETH_ADDR,
-    LLDP_CAPABILITIES_BRIDGE,
-    LLDP_CAPABILITIES_ROUTER,
-    LLDP_CAPABILITIES_WLAN,
-    LLDP_CAPABILITIES_PHONE,
-    # IANA_TYPE_OTHER,
-    # IANA_TYPE_IPV4,
-    # IANA_TYPE_IPV6,
-    ENTITY_CLASS_CHASSIS,
-    ENTITY_CLASS_POWERSUPPLY,
+    IF_DUPLEX_UNKNOWN,
+    IF_DUPLEX_HALF,
+    IF_DUPLEX_FULL,
 )
-from switches.connect.aruba_aoscx.constants import VSX_NONE, VSX_ISL, VSX_KEEPALIVE
 
 #####################################################################
 # NOTE: each function call is enclosed by an open / close API call, #
@@ -99,15 +89,18 @@ class ArubaInstantOnConnector(RESTConnector):
         # setting this to True disables prompt checking, and uses send_command_timing() calls.
         self.netmiko_ignore_prompt = True
 
-        # we can override the settings calculated from switch.read_only, group.ready_only and user.profile.read_only
-        # but we should only do this to create a Read-Only driver!
-        # self.read_only = True
-
         # REST driver settings
+        self._set_api_data_type(data_type="xml")    # not a json api, make sure we parse xml!
         self.api_prefix = ""  # rest uri prefix, ie. "/rest/v10.13"
         self.latest_api_version = ""  # the latest version supported by thye device
-        self._session = False  # no open REST session
+        self._session = False   # no open REST session
+        self._session_id = ""   # the string indicating the session ID from the login URL string.
 
+
+        # we can override the settings calculated from switch.read_only, group.ready_only and user.profile.read_only
+        # but we should only do this to create a Read-Only driver!
+        self.read_only = True
+        
         # capabilities of current driver:
         self.can_change_admin_status = True
         self.can_change_vlan = True
@@ -132,53 +125,188 @@ class ArubaInstantOnConnector(RESTConnector):
         dprint("ArubaInstantOnConnector().get_my_basic_info()")
 
         if not self._open_device():
-            dprint("  _open_device() failed!")
             # self.error already set!
             return False
+
+        # test some endpoints:
+        for endpoint in (
+            "{SystemGlobalSetting}",        # Global system settings
+            "{ImageUnitList}",              # Firmware images
+            "{ForwardingGlobalSetting}",    # Forwarding/switching settings
+            "{MulticastGlobalSetting}",     # Multicast settings
+            "{BoardProfileList}",           # Board profiles"
+            "{ManagementIpv4AddressTable}", # Management IP addresses"
+            "{ForwardingGlobalSetting}",    # Forwarding settings"
+            "{Ports}",                      # All ports information
+            "{LAGList}",                    # Link Aggregation Groups
+            ):
+            info = self._get(path=endpoint, message=f"Getting {endpoint}")
+            dvar(var=info, header=f"--- {endpoint} ---")
 
         ##############################################
         # get system facts first, ie OS, model, etc. #
         ##############################################
-       
-        # self.add_more_info("System", "Firmware Version", system["software_version"])
-        # self.set_driver_info("os_version", system["software_version"])
         
-        # this is typically the same as software_version:
-        # self.add_more_info('System', 'Firmware Version', system["firmware_version"])
+        sys_info = self._get(path="{SystemGlobalSetting}", message="SYSTEM")
+        dvar(var=sys_info, header="--- SYSTEM Info ---")
 
-        # if "hostname" in system:
-        #     self.hostname = system["hostname"]
-        #     self.add_more_info('System', 'Hostname', self.hostname)
-        #     self.set_driver_info("hostname", self.hostname)
-        # else:
-        #     self.add_more_info('System', 'Hostname', '<not set>')
+        hostname = sys_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("SystemGlobalSetting", {}).get("systemName", "")
+        if hostname:
+            self.add_more_info("System", "Hostname", hostname)
+            self.set_driver_info("hostname", hostname)
 
-        # if 'system_contact' in system["other_config"] and system["other_config"]['system_contact']:
-        #     self.add_more_info('System', 'Contact', system["other_config"]['system_contact'])
-        # if 'system_location' in in system["other_config"] and system["other_config"]['system_location']:
-        #     self.add_more_info('System', 'Location', system["other_config"]['system_location'])
-        # if 'system_contact' in in system["other_config"] and system["other_config"]['system_description']:
-        #     self.add_more_info('System', 'Description', system["other_config"]['system_description'])
+        description = sys_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("SystemGlobalSetting", {}).get("systemDescription", "")
+        if description:
+            self.add_more_info("System", "Description", description)
+
+        firmware = sys_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("SystemGlobalSetting", {}).get("firmwareVersion", "")
+        if firmware:
+            self.add_more_info("System", "Firmware Version", firmware)
+            self.set_driver_info("os_version", firmware)
+
+        contact = sys_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("SystemGlobalSetting", {}).get("systemContact", "")
+        if contact:
+            self.add_more_info("System", "Contact", contact)
+
+        location = sys_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("SystemGlobalSetting", {}).get("systemLocation", "")
+        if location:
+            self.add_more_info("System", "Location", location)
+
+        serial = sys_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("SystemGlobalSetting", {}).get("serialNumber", "")
+        if serial:
+            self.add_more_info("System", "Serial #", serial)
+            self.set_driver_info("serial_number", serial)
+
+        id = sys_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("SystemGlobalSetting", {}).get("systemObjectID", "")
+        if id:
+            self.add_more_info("System", "Object ID", id)
+
+        uptime = sys_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("SystemGlobalSetting", {}).get("systemUpTime", "")
+        if uptime:
+            # need to calculate from seconds-as-string
+            self.add_more_info("System", "Uptime", str(datetime.timedelta(seconds=int(uptime))))
+            
 
         #############################################################
         # get hardware Sub-System info, ie PoE power, Chassis, etc. #
-        # as this contains PoE power info, we call this now,        #
-        # instead of in get_my_hardware_details()                   #
         #############################################################
-
-
+        
         #####################
         # get the VLAN info #
         #####################
+        vlan_info = self._get(path="{VLANList}", message="VLANs")
+        dvar(var=vlan_info, header="--- VLAN Info ---")
+
+        # parse it
+        try:
+            for vlan in vlan_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("VLANList", {}).get("VLAN", {}):
+                vlan_id = vlan["VLANID"]
+                if vlan["VLANName"]:
+                    vlan_name = vlan["VLANName"]
+                else:
+                    vlan_name = f"VLAN {vlan_id}"
+                self.add_vlan_by_id(vlan_id=vlan_id, vlan_name=vlan_name)
+        except Exception as err:
+            dprint("ERROR parsing VLANList: {err}")
+            self.add_warning(warning=f"Error parsing the VLANList return: {err}")
 
         ###########################
         # get any VRF information #
         ###########################
+        # not implemented.
 
         ######################
         # get the interfaces #
         ######################
+        
+        interface_info = self._get(path="{Standard802_3List}", message="INTERFACES")
+        dvar(var=interface_info, header="--- Interface Info ---")
 
+        # parse it
+        try:
+            for i in interface_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("Standard802_3List", {}).get("Entry", {}):
+                
+                # add an OpenL2M Interface() object
+                iface = Interface(i["interfaceName"])
+                iface.name = i["interfaceName"]
+
+                dprint(f"INTERFACE {iface.name}")
+
+                # NOTE: all interface attribute values are returned as string types!
+
+                if i["adminState"] == "1":    # 1-enable, while 2-disabled is the default
+                    iface.admin_status = True
+                if i["linkState"] == "1":     # 1-link up, 2-link down
+                    iface.oper_status = True
+
+                match i["interfaceType"]:
+                    case "1":
+                        iface.type = IF_TYPE_ETHERNET
+                    case "2":
+                        iface.type = IF_TYPE_LAGG
+                    case _:     # others marked as virtual
+                        iface.type = IF_TYPE_VIRTUAL
+
+                match i["duplexOperMode"]:
+                    case "1":
+                        iface.duplex = IF_DUPLEX_HALF
+                    case "2":
+                        iface.duplex = IF_DUPLEX_FULL
+                    case _:
+                        iface.duplex = IF_DUPLEX_UNKNOWN
+
+
+                if i["sfpGbicModuleType"] == '2': # sfp slot!
+                    dprint("   SFP slot!")
+                    trx = Transceiver()
+                    trx.description = "SFP slot"
+                    trx.type = "SFP 1G"
+                    iface.transceiver = trx
+
+                iface.speed = int(i["speedOper"])   # in Mbps, so no conversion needed!
+
+                descr = i["interfaceDescription"]
+                if descr:
+                    iface.description = descr
+
+                # add finally add this interface!
+                self.add_interface(iface)
+
+        except Exception as err:
+            dprint("ERROR parsing Standard802_3List (ports): {err}")
+            self.add_warning(warning=f"Error parsing the Standard802_3List (ports) return: {err}")
+
+        #############################
+        # VLAN interface membership #
+        #############################
+        vlan_member_info = self._get(path="{VLANInterfaceMembershipTable}", message="VLAN Member Info")
+        dvar(var=vlan_member_info, header="--- VLAN Member Info ---")
+
+        # there is also:  {VLANInterfaceISList}
+
+
+        ############
+        # PoE Info #
+        ############
+        # {PoEPSEInterfaceList}	PoE per-port settings
+        # {PoEStatisticsTable}	PoE statistics
+
+        poe_info = self._get(path="{PoEPSEInterfaceList}", message="PoE Info")
+        dvar(var=poe_info, header="--- PoE Info ---")
+
+        # we have not device to test against!
+        # ie. currently NOT being parsed.
+
+        ########
+        # LACP #
+        ########
+        # {LAGList}	Link Aggregation Groups
+
+        ############
+        # get logs #
+        ############
+        # log_info = self._get(path="{MemoryLogTable}", message="Logs")
+        # var(var=log_info, header="--- Log Info ---")
 
         self._close_device()
         return True
@@ -192,7 +320,6 @@ class ArubaInstantOnConnector(RESTConnector):
     #     dprint("AosCxConnector().get_my_hardware_details()")
 
     #     if not self._open_device():
-    #         dprint("  _open_device() failed!")
     #         # self.error already set!
     #         return False
 
@@ -211,13 +338,39 @@ class ArubaInstantOnConnector(RESTConnector):
         dprint("ArubaInstantOnConnector.get_my_client_data()")
 
         if not self._open_device():
-            dprint("_open_device() failed!")
             return False
 
         # get mac address table, this is based on vlans:
         dprint("Getting MAC table per VLAN:")
 
-        # implement here...
+        ##########################
+        # get ethernet addresses #
+        ##########################
+        # {ForwardingTable}	MAC address table
+        # {ForwardingGlobalSetting}	Forwarding settings
+
+        eth_info = self._get(path="{ForwardingTable}", message="Ethernet Table")
+        dvar(var=eth_info, header="--- Ethernet Info ---")
+
+
+        ###############################
+        # get LLDP Info per-interface #
+        ###############################
+        # not useful: this is the list of interfaces with their lldp settings
+        # lldp_info = self._get(path="{LLDPInterfaceList}", message="LLDP Table")
+        # dvar(var=lldp_info, header="--- LLDP Info ---")
+
+        # this LLDP neighbor data:
+        lldp_info = self._get(path="{LLDPMEDNeighborList}", message="LLDP Neighbors")
+        dvar(var=lldp_info, header="--- LLDP Neighbors ---")
+
+        ################################
+        # get LLDP Stats per interface #
+        ################################
+        # not useful:
+        # lldp_stats = self._get(path="{LLDPStatisticsInterfaceList}", message="LLDP Stats")
+        # dvar(var=lldp_stats, header="--- LLDP Stats ---")
+
 
         # done...
         self._close_device()
@@ -241,7 +394,6 @@ class ArubaInstantOnConnector(RESTConnector):
         dprint(f"ArubaInstantOnConnector().set_interface_admin_status() for {interface.name} to {bool(new_state)}")
 
         if not self._open_device():
-            dprint("_open_device() failed!")
             return False
 
         if new_state:
@@ -281,7 +433,6 @@ class ArubaInstantOnConnector(RESTConnector):
         dprint(f"ArubaInstantOnConnector().set_interface_description() for {interface.name} to '{description}'")
 
         if not self._open_device():
-            dprint("_open_device() failed!")
             return False
 
         # implement here
@@ -329,7 +480,6 @@ class ArubaInstantOnConnector(RESTConnector):
             return False
 
         if not self._open_device():
-            dprint("_open_device() failed!")
             return False
 
         # implement here...
@@ -364,7 +514,6 @@ class ArubaInstantOnConnector(RESTConnector):
         dprint(f"ArubaInstantOnConnector().set_interface_untagged_vlan() for {interface.name} to vlan {new_vlan_id}")
 
         if not self._open_device():
-            dprint("_open_device() failed!")
             return False
 
         # 802.1q-tagged or untagged?
@@ -419,7 +568,6 @@ class ArubaInstantOnConnector(RESTConnector):
 
         # open to set access mode
         if not self._open_device():
-            dprint("_open_device() failed!")
             return False
 
         # implement here...
@@ -458,7 +606,6 @@ class ArubaInstantOnConnector(RESTConnector):
         """
         dprint(f"ArubaInstantOnConnector().vlan_create() for vlan {vlan_id} = '{vlan_name}'")
         if not self._open_device():
-            dprint("_open_device() failed!")
             return False
 
         # implement here
@@ -491,7 +638,6 @@ class ArubaInstantOnConnector(RESTConnector):
         """
         dprint(f"ArubaInstantOnConnector().vlan_edit() for vlan {vlan_id} = '{vlan_name}'")
         if not self._open_device():
-            dprint("_open_device() failed!")
             return False
 
         # implement here
@@ -524,7 +670,6 @@ class ArubaInstantOnConnector(RESTConnector):
         """
         dprint(f"ArubaInstantOnConnector().vlan_delete() for vlan {vlan_id}")
         if not self._open_device():
-            dprint("_open_device() failed!")
             return False
 
         # implement here...
@@ -555,7 +700,6 @@ class ArubaInstantOnConnector(RESTConnector):
         dprint("ArubaInstantOnConnector().save_running_config()")
 
         if not self._open_device():
-            dprint("_open_device() failed!")
             return False
 
         # implement here...
@@ -593,10 +737,89 @@ class ArubaInstantOnConnector(RESTConnector):
             dprint("  _open_device: No Credentials!")
             return False
 
-        self._session = True
+        # get the 'top' level URL, it should return a 302-Redirect to the login url which will contain the session ID.
+        try:
+            self._set_base_url(base_url=f"https://{self.switch.primary_ip4}/")
+            # get the "rest" uri to see what versions are supported:
+            self._get(path="/", message="Get LOGIN session ID", allow_redirects=False, add_timing=False)
+            if self.response.status_code == 302:     # the redirect we're looking for!
+                # go find the session ID:
+                redirect_location = self.response.headers["Location"]
+                dprint(f"SESSION 302-Redirect to: {redirect_location}")
+                if not self._get_session_id_token(location=redirect_location):
+                    dprint("SESSION ID NOT FOUND!")
+                    self.error.description = "Login Error. Session ID not found!"
+                    self.error.status = True
+                    self.error.details = f"HTTPS get '/' did NOT return a 302-redirect with session id. Not sure what happened! (Returned redirect: {redirect_location})"
+                    self.add_log(
+                        description=self.error.details,
+                        type=LOG_TYPE_ERROR,
+                        action=LOG_DEVICE_REST_OPEN,
+                    )
+                    return False
+                # use session ID to login to:
+                query_string = urllib.parse.urlencode({
+                    "user": self.switch.netmiko_profile.username,
+                    "password": self.switch.netmiko_profile.password,
+                    "action": "login",
+                    "ssd": "true",
+                })
+                login_uri = f"{self._session_id}/htdocs/login/system.xml?{query_string}"
+                self._get(path=login_uri, message="Login get request", add_timing=False)
+                
+                if self.response.status_code != 200:
+                    dprint("ERROR Authenticating!")
+                    self.error.description = "Login Error. Check your username and password!"
+                    self.error.status = True
+                    self.error.details = f"HTTPS login returned code {self.response.status_code}. Likely a credential error!"
+                    self.add_log(
+                        description=self.error.details,
+                        type=LOG_TYPE_ERROR,
+                        action=LOG_DEVICE_REST_OPEN,
+                    )
+                    return False
 
-        dprint("  _open_device(): OK!")
-        return True
+                # 200-OK, get the session cookie!
+                self._set_cookies(cookies=self.response.cookies)
+                # additional headers needed:
+                headers = {
+                    "csrftoken": self.response.headers["csrftoken"],
+                    "sessionID": self.response.headers["sessionID"],
+                }
+                self._set_headers(headers=headers)
+
+                # set base url for subsequent API calls:
+                self._set_base_url(base_url=f"https://{self.switch.primary_ip4}/{self._session_id}/hpe/wcd?")
+
+                # that's it, we are logged in!
+                dprint("LOGIN OK!")
+                return True
+
+            else:
+                # not sure what happened, but NOT what we want!
+                dprint(f"get(/) returned code {self.response.status_code}, not sure what happened!")
+                self.error.description = "Login Error. Session ID not found!"
+                self.error.status = True
+                self.error.details = f"HTTPS get '/' did NOT return a 302-redirect with session id. Not sure what happened! (Returned status code: {self.response.status_code})"
+                self.add_log(
+                    description=self.error.details,
+                    type=LOG_TYPE_ERROR,
+                    action=LOG_DEVICE_REST_OPEN,
+                )
+                return False
+
+        except Exception as err:
+            dprint(f"ERROR caught: {err}")
+            self.error.description = "Cannot login!."
+            self.error.status = True
+            self.error.details = f"Error caught during get '/': {err}"
+            self.add_log(
+                description=self.error.details,
+                type=LOG_TYPE_ERROR,
+                action=LOG_DEVICE_REST_OPEN,
+            )
+            return False
+
 
     def _close_device(self) -> bool:
         """
@@ -608,9 +831,35 @@ class ArubaInstantOnConnector(RESTConnector):
             # implement logout
             self._session = False
             dprint("  session close OK!")
-
+            # if error:
+            #     self.add_log(
+            #         description=f"Session Close Error: {traceback.format_exc()}",
+            #         type=LOG_TYPE_ERROR,
+            #         action=LOG_DEVICE_REST_CLOSE,
+            #     )
         else:
             dprint("  NOT Needed (no session!)")
 
         # no matter what, we return True
         return True
+
+    def _get_session_id_token(self, location: str) -> str:
+        """Extract the session token from the location in the form of '/<token>/hpe/<more-stuff>'
+           Sets self._session if found.
+
+        Params:
+            location (str): the redirect string to parse
+
+        Returns:
+            (bool): True if session ID found, False if not.
+
+        """
+        dprint(f"_get_session_token_from_url({location})")
+
+        pattern = "/([a-z0-9]{8,12})/hpe/"
+        result = re.match(pattern, location)
+        if result:
+            self._session_id= result.group(1)
+            dprint(f"FOUND SESSION in url: {self._session_id}")
+            return True
+        return False
