@@ -95,11 +95,12 @@ New Configuration Options
 Version 4.3.1
 -------------
 
-Release Date: TBD
+Release Date: 2026-12-16
 
 Bug fixes:
 
 * security fix in interface dot1Q tag editing, thanks to Peter Wilfahrt.
+* improved settings.MAILERS defaults
 
 
 Version 4.3

@@ -49,8 +49,8 @@ except ImportError:
     )
 
 # if you change this version, also change it in docs/conf.py and docs/releases/<version> !!!
-VERSION = "4.3"
-VERSION_DATE = "2026-12-03"
+VERSION = "4.3.1"
+VERSION_DATE = "2026-12-16"
 
 # Hostname
 HOSTNAME = platform.node()
