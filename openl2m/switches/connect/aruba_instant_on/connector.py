@@ -42,26 +42,31 @@ import urllib.parse
 #
 # The DELETE method deletes an instance of a resource.
 
+from django.conf import settings
 
 from switches.utils import dprint, dvar
 from switches.constants import LOG_TYPE_ERROR, LOG_DEVICE_REST_OPEN
 
 from switches.connect.restconnector import RESTConnector
-from switches.connect.classes import Interface, Transceiver
+from switches.connect.classes import Interface, Transceiver, IPNetworkHostname
 from switches.connect.constants import (
     IF_TYPE_VIRTUAL,
     IF_TYPE_ETHERNET,
     IF_TYPE_LAGG,
+    LACP_IF_TYPE_MEMBER,
+    LACP_IF_TYPE_AGGREGATOR,
     IF_DUPLEX_UNKNOWN,
     IF_DUPLEX_HALF,
     IF_DUPLEX_FULL,
+    IPV6_LINK_LOCAL_NETWORK,
 )
+from switches.connect.utils import expand_ranges, subnet_mask_to_cidr
+
 
 #####################################################################
 # NOTE: each function call is enclosed by an open / close API call, #
 # in order to avoid token time out and resource overload.           #
 #####################################################################
-
 
 class ArubaInstantOnConnector(RESTConnector):
     """
@@ -129,19 +134,24 @@ class ArubaInstantOnConnector(RESTConnector):
             return False
 
         # test some endpoints:
-        for endpoint in (
-            "{SystemGlobalSetting}",        # Global system settings
-            "{ImageUnitList}",              # Firmware images
-            "{ForwardingGlobalSetting}",    # Forwarding/switching settings
-            "{MulticastGlobalSetting}",     # Multicast settings
-            "{BoardProfileList}",           # Board profiles"
-            "{ManagementIpv4AddressTable}", # Management IP addresses"
-            "{ForwardingGlobalSetting}",    # Forwarding settings"
-            "{Ports}",                      # All ports information
-            "{LAGList}",                    # Link Aggregation Groups
-            ):
-            info = self._get(path=endpoint, message=f"Getting {endpoint}")
-            dvar(var=info, header=f"--- {endpoint} ---")
+        # dprint("*** TESTING ENDPOINTS ***")
+
+        # for endpoint in (
+        #     "{SystemGlobalSetting}",        # Global system settings
+        #     "{ImageUnitList}",              # Firmware images
+        #     "{ForwardingGlobalSetting}",    # Forwarding/switching settings
+        #     "{MulticastGlobalSetting}",     # Multicast settings
+        #     "{BoardProfileList}",           # Board profiles"
+        #     "{ManagementIpv4AddressTable}", # Management IP addresses"
+        #     "{ForwardingGlobalSetting}",    # Forwarding settings"
+        #     "{Ports}",                      # All ports information
+        #     "{VLANInterfaceISList}",        # VLAN interface-specific
+        #     "{VLANInterfaceList}",
+        #     ):
+        #     info = self._get(path=endpoint, message=f"Getting {endpoint}")
+        #     dvar(var=info, header=f"--- {endpoint} ---")
+
+        # dprint("*** END TESTING ENDPOINTS ***")
 
         ##############################################
         # get system facts first, ie OS, model, etc. #
@@ -180,40 +190,80 @@ class ArubaInstantOnConnector(RESTConnector):
         id = sys_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("SystemGlobalSetting", {}).get("systemObjectID", "")
         if id:
             self.add_more_info("System", "Object ID", id)
+            self.set_driver_info("snmp_oid", id)
 
         uptime = sys_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("SystemGlobalSetting", {}).get("systemUpTime", "")
         if uptime:
             # need to calculate from seconds-as-string
             self.add_more_info("System", "Uptime", str(datetime.timedelta(seconds=int(uptime))))
-            
+
+        #################
+        # management IP #
+        #################
+        mgmt_info = self._get(path="{ManagementIpv4AddressTable}", message="Management IPv4")
+        dvar(var=mgmt_info, header="--- Mgmt IPv4 Info ---")
+
+        try:
+            # this call returns a single entry !
+            m  = mgmt_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("ManagementIpv4AddressTable", {}).get("Entry", {})
+            if m:
+                # will look like
+                # {'IPAddr': '192.168.101.252',
+                #  'gwIPAddr': '192.168.101.1',
+                #  'owner': '1',
+                #  'subnetMask': '255.255.255.0'}},
+                cidr = subnet_mask_to_cidr(m["subnetMask"])
+                self.add_more_info("System", "Management IPv4", f"{m['IPAddr']}{cidr}")
+
+        except Exception as err:
+            err_string = f"ERROR parsing ManagementIpv4AddressTable: {err}"
+            dprint(err_string)
+            self.add_warning(warning=err_string)
+
+        # IPv6
+        mgmt_info = self._get(path="{ManagementIpv6AddressTable}", message="Management IPv4")
+        dvar(var=mgmt_info, header="--- Mgmt IPv6 Info ---")
+
+        try:
+            # this call may return multiple entries !
+            # will look like:
+            # {'EUI64Enable': '2',
+            #  'IPv6Address': 'fd00:101::ee50:aaff:fe47:640a',
+            #  'origin': '5',
+            #  'prefixLength': '64',
+            #  'type': '2'},
+            # {'EUI64Enable': '2',
+            #  'IPv6Address': 'fe80::ee50:aaff:fe47:640a',
+            #  'origin': '5',
+            #  'prefixLength': '64',
+            #  'type': '1'}                
+            for m in mgmt_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("ManagementIpv6AddressTable", {}).get("Entry", {}):
+                ipv6_str = f"{m['IPv6Address']}/{m['prefixLength']}"
+                ipv6 = IPNetworkHostname(ipv6_str)
+                if ipv6 in IPV6_LINK_LOCAL_NETWORK:
+                    self.add_more_info("System", "IPv6 Link-Local", ipv6_str)
+                else:
+                    self.add_more_info("System", "Management IPv6", ipv6_str)
+                    if settings.LOOKUP_HOSTNAME_ROUTED_IP:
+                        ipv6.resolve_ip_address()
+                        if ipv6.hostname:
+                            self.add_more_info("System", "IPv6 Reverse Name", ipv6.hostname)
+
+        except Exception as err:
+            err_string = f"ERROR parsing ManagementIpv4AddressTable: {err}"
+            dprint(err_string)
+            self.add_warning(warning=err_string)
+
+
 
         #############################################################
         # get hardware Sub-System info, ie PoE power, Chassis, etc. #
         #############################################################
         
-        #####################
-        # get the VLAN info #
-        #####################
-        vlan_info = self._get(path="{VLANList}", message="VLANs")
-        dvar(var=vlan_info, header="--- VLAN Info ---")
-
-        # parse it
-        try:
-            for vlan in vlan_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("VLANList", {}).get("VLAN", {}):
-                vlan_id = vlan["VLANID"]
-                if vlan["VLANName"]:
-                    vlan_name = vlan["VLANName"]
-                else:
-                    vlan_name = f"VLAN {vlan_id}"
-                self.add_vlan_by_id(vlan_id=vlan_id, vlan_name=vlan_name)
-        except Exception as err:
-            dprint("ERROR parsing VLANList: {err}")
-            self.add_warning(warning=f"Error parsing the VLANList return: {err}")
-
         ###########################
         # get any VRF information #
         ###########################
-        # not implemented.
+        # not supported by Instant-On devices.
 
         ######################
         # get the interfaces #
@@ -229,8 +279,6 @@ class ArubaInstantOnConnector(RESTConnector):
                 # add an OpenL2M Interface() object
                 iface = Interface(i["interfaceName"])
                 iface.name = i["interfaceName"]
-
-                dprint(f"INTERFACE {iface.name}")
 
                 # NOTE: all interface attribute values are returned as string types!
 
@@ -273,8 +321,37 @@ class ArubaInstantOnConnector(RESTConnector):
                 self.add_interface(iface)
 
         except Exception as err:
-            dprint("ERROR parsing Standard802_3List (ports): {err}")
-            self.add_warning(warning=f"Error parsing the Standard802_3List (ports) return: {err}")
+            err_string = f"ERROR parsing Standard802_3List (ports): {err}"
+            dprint(err_string)
+            self.add_warning(warning=err_string)
+
+        #####################
+        # get the VLAN info #
+        #####################
+        #
+        # NOTE: this same information can be gathered from the VLAN Membership List (ie. ports on vlans)
+        # so we skip this call !
+        #
+        # vlan_info = self._get(path="{VLANList}", message="VLANs")
+        # dvar(var=vlan_info, header="--- VLAN Info ---")
+
+        # # parse it
+        # try:
+        #     for vlan in vlan_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("VLANList", {}).get("VLAN", {}):
+        #         # vlan is of format:
+        #         # {'VLANID': '1',
+        #         #  'VLANName': None,
+        #         #  'VLANType': '2',
+        #         #  'authorizationType': '1'},              
+        #         vlan_id = vlan["VLANID"]
+        #         if vlan["VLANName"]:
+        #             vlan_name = vlan["VLANName"]
+        #         else:
+        #             vlan_name = f"VLAN {vlan_id}"
+        #         self.add_vlan_by_id(vlan_id=vlan_id, vlan_name=vlan_name)
+        # except Exception as err:
+        #     dprint("ERROR parsing VLANList: {err}")
+        #     self.add_warning(warning=f"Error parsing the VLANList return: {err}")
 
         #############################
         # VLAN interface membership #
@@ -282,7 +359,49 @@ class ArubaInstantOnConnector(RESTConnector):
         vlan_member_info = self._get(path="{VLANInterfaceMembershipTable}", message="VLAN Member Info")
         dvar(var=vlan_member_info, header="--- VLAN Member Info ---")
 
-        # there is also:  {VLANInterfaceISList}
+        # parse it
+        try:
+            for membership in vlan_member_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("VLANInterfaceMembershipTable", {}).get("Entry", {}):
+                # looks like:
+                # {'VLANID': '1',
+                #  'VLANName': None,
+                #  'VLANType': '10000',
+                #  'adminState': '1',
+                #  'linkStateTrapEnabled': '1',
+                #  'operStatus': '1',
+                #  'taggedPorts': '8',
+                #  'untaggedPorts': '1-7,9-10,TRK1-4'},
+
+                # first add the vlan
+                vlan_id = membership["VLANID"]
+                if membership["VLANName"]:
+                    vlan_name = membership["VLANName"]
+                else:
+                    vlan_name = f"VLAN {vlan_id}"
+                self.add_vlan_by_id(vlan_id=vlan_id, vlan_name=vlan_name)
+
+                # parse the untagged ports
+                untagged = membership.get('untaggedPorts')      # can be string with ports listed, or None
+                if untagged:
+                    untagged_ports = expand_ranges(untagged)
+                    for port in untagged_ports:
+                        iface = self.get_interface_by_key(key=port)
+                        iface.untagged_vlan = int(vlan_id)
+
+                # and the tagged ports
+                tagged = membership.get('taggedPorts')      # can be string with ports listed, or None
+                if tagged:
+                    tagged_ports = expand_ranges(tagged)
+                    for port in tagged_ports:
+                        iface = self.get_interface_by_key(key=port)
+                        iface.add_tagged_vlan(vlan_id=int(vlan_id))
+
+        except Exception as err:
+            err_string = f"ERROR parsing VLANInterfaceMembershipTable: {err}"
+            dprint(err_string)
+            self.add_warning(warning=err_string)
+
+        dprint("--- END PARSING VLAN MEMBERSHIP ---")
 
 
         ############
@@ -290,23 +409,83 @@ class ArubaInstantOnConnector(RESTConnector):
         ############
         # {PoEPSEInterfaceList}	PoE per-port settings
         # {PoEStatisticsTable}	PoE statistics
+        #
+        # we have no device to test against!
+        # ie. currently NOT being parsed. Will look something like this:
 
-        poe_info = self._get(path="{PoEPSEInterfaceList}", message="PoE Info")
-        dvar(var=poe_info, header="--- PoE Info ---")
+        # poe_info = self._get(path="{PoEPSEInterfaceList}", message="PoE Info")
+        # dvar(var=poe_info, header="--- PoE Info ---")
 
-        # we have not device to test against!
-        # ie. currently NOT being parsed.
+        # try:
+        #     for poe in vlan_member_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("PoEPSEInterfaceList", {}).get("Entry", {}):
+        #         dvar(var=poe, header="PoE Entry")
+
+        # except Exception as err:
+        #     err_string = f"ERROR parsing PoEPSEInterfaceList: {err}"
+        #     dprint(err_string)
+        #     self.add_warning(warning=err_string)   
 
         ########
         # LACP #
         ########
-        # {LAGList}	Link Aggregation Groups
+        lag_member_info = self._get(path="{LAGList}", message="LACP Member Info")
+        dvar(var=lag_member_info, header="--- LACP Member Info ---")
+
+        # parse it
+        try:
+            for m in lag_member_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("LAGList", {}).get("LAGEntry", {}):
+                # looks like:
+                # {'LACPType': '3',
+                # 'PortList': None,
+                # 'interfaceID': '1',
+                # 'interfaceName': 'TRK1',
+                # 'interfaceType': '2'},
+                #
+                # {'LACPType': '1',
+                #  'PortList': {'PortEntry': [{'membershipType': '2',
+                #                             'portName': '7'},
+                #                             {'membershipType': '2',
+                #                             'portName': '8'}]},
+                #  'interfaceID': '2',
+                #  'interfaceName': 'TRK2',
+                #  'interfaceType': '2'},
+
+
+                lag_iface = self.get_interface_by_key(key=m["interfaceName"])
+                if lag_iface:
+                    lag_iface.lacp_type = LACP_IF_TYPE_AGGREGATOR
+                    # parse member PortList
+                    if m["PortList"]:
+                        for member in  m["PortList"].get("PortEntry", {}):
+                            # if port["membershipType"] == 2:     # static
+                            #    type = STATIC_TYPE
+                            member_name = member["portName"]
+                            member_iface = self.get_interface_by_key(member_name)
+                            if member_iface:
+                                member_iface.lacp_type = LACP_IF_TYPE_MEMBER
+                                member_iface.lacp_master_index = 1  # integer required!
+                                member_iface.lacp_master_name = lag_iface.name
+                                # and add to the TRK port:
+                                lag_iface.lacp_members[member_name] = member_name
+                            else:
+                                # should not happen!
+                                self.add_warning(f"ERROR: LACP port {lag_iface.name} member interface {port['portName']} NOT FOUND!")
+                else:
+                    # should NOT happen
+                    dprint(f"ERROR: LAG interface {m['interfaceName']} NOT FOUND!")
+
+        except Exception as err:
+            err_string = f"ERROR parsing LAGList: {err}"
+            dprint(err_string)
+            self.add_warning(warning=err_string)
 
         ############
         # get logs #
         ############
         # log_info = self._get(path="{MemoryLogTable}", message="Logs")
         # var(var=log_info, header="--- Log Info ---")
+        #
+        # this can be large!
 
         self._close_device()
         return True
