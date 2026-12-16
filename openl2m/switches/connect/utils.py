@@ -11,6 +11,7 @@
 # more details.  You should have received a copy of the GNU General Public
 # License along with OpenL2M. If not, see <http://www.gnu.org/licenses/>.
 #
+import ipaddress
 import pprint
 import re
 from requests import Response
@@ -113,6 +114,71 @@ def get_vlan_id_from_l3_interface(iface: Interface) -> int:
         return vlan_id
     # not found
     return -1
+
+
+def subnet_mask_to_cidr(subnet_mask: str) -> str:
+    """ create a subnet mask string into the cidr /xx format
+    Args:
+        subnet_mask (str): the subnet mask in format "255.255.255.0"
+
+    Returns:
+        (str):  string format of the subnet_mask, eg "/24"
+    """
+    network = ipaddress.IPv4Network(f"0.0.0.0/{subnet_mask}")
+    return f"/{network.prefixlen}"
+
+
+def expand_ranges(text: str) -> list(str):
+    r""" Function to expand ranges that include comma-separated numeric and string-numeric ranges.
+    Expands them into a list. Disclosure: created from a prompt by Google Gemini.
+
+    # Example usage
+    input_str = "1-3,5,6,TRK1-4"
+    print(expand_ranges(input_str))
+    # Output: ['1', '2', '3', '5', '6', 'TRK1', 'TRK2', 'TRK3', 'TRK4']
+
+    How it works
+
+    • Splits by comma: Breaks the raw string into individual chunks (1-3, 5, TRK1-4).
+    • Extracts components: The regex ^([^\d]*?)(\d+)(?:-(\d+))?$ separates any text prefix (TRK), the starting integer (1), and the optional ending integer after a hyphen (4).
+    • Expands ranges: Loops from the start number to the end number (inclusive) and reattaches the prefix. If there is no hyphen, end defaults to start, adding just the single item.
+    • Preserves zero-padding: If your inputs ever include leading zeros (like TRK01-03), num:0{pad}d keeps the formatting intact.
+    If your input data includes edge cases, let me know:
+    • Repeated prefixes on both sides of the hyphen (e.g., TRK1-TRK4)
+    • Different delimiters (spaces, semicolons, or line breaks)
+    • Numeric output types (returning integers instead of strings when no prefix exists)
+
+    Args:
+        text (str): the string represening the ranges to expand
+
+    Returns:
+        (list): a list items that are the individual expanded string entries.
+    """
+    results = []
+    # Pattern matches: optional non-digit prefix, start number, optional (- end number)
+    pattern = re.compile(r"^([^\d]*?)(\d+)(?:-(\d+))?$")
+
+    for part in text.split(","):
+        part = part.strip()
+        if not part:
+            continue
+
+        match = pattern.match(part)
+        if match:
+            prefix, start_str, end_str = match.groups()
+            start = int(start_str)
+            end = int(end_str) if end_str else start
+
+            # Preserve zero-padding if present (e.g., TRK01-03 -> TRK01, TRK02, TRK03)
+            pad = len(start_str) if start_str.startswith("0") else 0
+
+            for num in range(start, end + 1):
+                results.append(f"{prefix}{num:0{pad}d}")
+        else:
+            # Fallback for plain text items without numbers
+            results.append(part)
+
+    return results
 
 
 def debug_response(response: Response, message: str = ""):
