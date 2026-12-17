@@ -402,13 +402,15 @@ def set_neighbor_icon_info(neighbor):
     # unlikely to see this!
     # elif capabilities & LLDP_CAPABILITIES_DOCSIS:
     #    icon = "unknown"
-    if capabilities & LLDP_CAPABILITIES_OTHER:
-        neighbor.icon = settings.NB_ICON_OTHER
-        neighbor.style = settings.MM_NB_STYLE_OTHER
-        neighbor.start_device = "("
-        neighbor.stop_device = ")"
-        neighbor.description = "Other Capabilities"
-        return
+
+    # the defaults, if nothing found:
+    # if capabilities & LLDP_CAPABILITIES_OTHER:
+    neighbor.icon = settings.NB_ICON_OTHER
+    neighbor.style = settings.MM_NB_STYLE_OTHER
+    neighbor.start_device = "("
+    neighbor.stop_device = ")"
+    neighbor.description = "Other Capabilities"
+    return
 
 
 @register.filter
