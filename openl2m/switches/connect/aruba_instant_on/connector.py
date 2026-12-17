@@ -48,7 +48,7 @@ from switches.utils import dprint, dvar
 from switches.constants import LOG_TYPE_ERROR, LOG_DEVICE_REST_OPEN
 
 from switches.connect.restconnector import RESTConnector
-from switches.connect.classes import Interface, Transceiver, IPNetworkHostname
+from switches.connect.classes import Interface, Transceiver, IPNetworkHostname, NeighborDevice
 from switches.connect.constants import (
     IF_TYPE_VIRTUAL,
     IF_TYPE_ETHERNET,
@@ -105,7 +105,7 @@ class ArubaInstantOnConnector(RESTConnector):
         # we can override the settings calculated from switch.read_only, group.ready_only and user.profile.read_only
         # but we should only do this to create a Read-Only driver!
         self.read_only = True
-        
+
         # capabilities of current driver:
         self.can_change_admin_status = True
         self.can_change_vlan = True
@@ -156,7 +156,7 @@ class ArubaInstantOnConnector(RESTConnector):
         ##############################################
         # get system facts first, ie OS, model, etc. #
         ##############################################
-        
+
         sys_info = self._get(path="{SystemGlobalSetting}", message="SYSTEM")
         dvar(var=sys_info, header="--- SYSTEM Info ---")
 
@@ -236,7 +236,7 @@ class ArubaInstantOnConnector(RESTConnector):
             #  'IPv6Address': 'fe80::ee50:aaff:fe47:640a',
             #  'origin': '5',
             #  'prefixLength': '64',
-            #  'type': '1'}                
+            #  'type': '1'}
             for m in mgmt_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("ManagementIpv6AddressTable", {}).get("Entry", {}):
                 ipv6_str = f"{m['IPv6Address']}/{m['prefixLength']}"
                 ipv6 = IPNetworkHostname(ipv6_str)
@@ -259,7 +259,7 @@ class ArubaInstantOnConnector(RESTConnector):
         #############################################################
         # get hardware Sub-System info, ie PoE power, Chassis, etc. #
         #############################################################
-        
+
         ###########################
         # get any VRF information #
         ###########################
@@ -268,14 +268,14 @@ class ArubaInstantOnConnector(RESTConnector):
         ######################
         # get the interfaces #
         ######################
-        
+
         interface_info = self._get(path="{Standard802_3List}", message="INTERFACES")
         dvar(var=interface_info, header="--- Interface Info ---")
 
         # parse it
         try:
             for i in interface_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("Standard802_3List", {}).get("Entry", {}):
-                
+
                 # add an OpenL2M Interface() object
                 iface = Interface(i["interfaceName"])
                 iface.name = i["interfaceName"]
@@ -342,7 +342,7 @@ class ArubaInstantOnConnector(RESTConnector):
         #         # {'VLANID': '1',
         #         #  'VLANName': None,
         #         #  'VLANType': '2',
-        #         #  'authorizationType': '1'},              
+        #         #  'authorizationType': '1'},
         #         vlan_id = vlan["VLANID"]
         #         if vlan["VLANName"]:
         #             vlan_name = vlan["VLANName"]
@@ -423,7 +423,7 @@ class ArubaInstantOnConnector(RESTConnector):
         # except Exception as err:
         #     err_string = f"ERROR parsing PoEPSEInterfaceList: {err}"
         #     dprint(err_string)
-        #     self.add_warning(warning=err_string)   
+        #     self.add_warning(warning=err_string)
 
         ########
         # LACP #
@@ -531,6 +531,24 @@ class ArubaInstantOnConnector(RESTConnector):
         eth_info = self._get(path="{ForwardingTable}", message="Ethernet Table")
         dvar(var=eth_info, header="--- Ethernet Info ---")
 
+        # parse it
+        try:
+            for e in eth_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("ForwardingTable", {}).get("Entry", {}):
+                # looks like:
+                # {'MACAddress': 'xx:xx:xx:04:85:2f',
+                #  'VLANID': '1',
+                #  'VLANName': None,
+                #  'addressType': '3',
+                #  'interfaceName': '10',
+                #  'interfaceType': '1'},
+
+                # add this to the known addressess:
+                self.add_learned_ethernet_address(if_name=e["interfaceName"], eth_address=e["MACAddress"], vlan_id=int(e["VLANID"]))
+
+        except Exception as err:
+            err_string = f"ERROR parsing ForwardingTable: {err}"
+            dprint(err_string)
+            self.add_warning(warning=err_string)
 
         ###############################
         # get LLDP Info per-interface #
@@ -543,6 +561,99 @@ class ArubaInstantOnConnector(RESTConnector):
         lldp_info = self._get(path="{LLDPMEDNeighborList}", message="LLDP Neighbors")
         dvar(var=lldp_info, header="--- LLDP Neighbors ---")
 
+        # parse it
+        try:
+            for l in lldp_info.get("ResponseData", {}).get("DeviceConfiguration", {}).get("LLDPMEDNeighborList", {}).get("NeighborEntry", {}):
+                # looks like:
+                # {'InvntryAssetID': None,
+                # 'InvntryFWRev': None,
+                # 'InvntryHWRev': None,
+                # 'InvntryMfrName': None,
+                # 'InvntryModelName': None,
+                # 'InvntrySWRev': None,
+                # 'InvntrySerNo': None,
+                # 'Locations': {'ECSELIN': None,
+                #             'civicAddress': None,
+                #             'coordinate': None,
+                #             'unknown': None},
+                # 'MACPHYAOperationalMAUType': '30',
+                # 'MACPHYAutoNegtnCapblt': '0110110010000001',
+                # 'MACPHYAutoNegtnEnbl': '1',
+                # 'MACPHYAutoNegtnSuprt': '1',
+                # 'MEDDeviceType': None,
+                # 'MEDOptionalTLVs': None,
+                # 'MEDSupportedTLVs': None,
+                # 'MngAddrList': {'AddrEntry': {'addr': '127.0.1.1',
+                #                             'addrIfID': '1',
+                #                             'addrIfSubtype': '2',
+                #                             'addrOID': '0.0',
+                #                             'addrSubtype': '1'}},
+                # 'NetworkPolicyList': None,
+                # 'PDPowerPriority': None,
+                # 'PDPowerRequired': None,
+                # 'PDPowerSource': None,
+                # 'PSEPowerAvailable': None,
+                # 'PSEPowerPriority': None,
+                # 'PSEPowerSource': None,
+                # 'PoEDeviceType': None,
+                # 'TTL': '16',
+                # 'UnknownTLVList': None,
+                # 'advertisedPortID': 'xx:xx:xx:41:e9:c8',
+                # 'advertisedPortIDSubtype': '3',
+                # 'deviceID': 'xx:xx:xx:41:e9:c8',
+                # 'deviceIDSubtype': '4',
+                # 'dot1PVID': None,
+                # 'interfaceID': '1',
+                # 'interfaceName': '1',
+                # 'interfaceType': '1',
+                # 'neighborID': '3',
+                # 'portDescription': 'eth4',
+                # 'systemCapabilitiesEnabled': '0010000000000000',
+                # 'systemCapabilitiesSupported': '0011100100000000',
+                # 'systemDescription': 'Linux '
+                #                     '4.1.52 '
+                #                     '#1 '
+                #                     'SMP '
+                #                     'PREEMPT '
+                #                     'Sun '
+                #                     'Nov '
+                #                     '17 '
+                #                     '14:24:43 '
+                #                     'EST '
+                #                     '2024 '
+                #                     'armv7l',
+                # 'systemName': 'wifi'},
+                dprint(f"-----\nLLDP Found {l['systemName']}")
+
+                neighbor = NeighborDevice(l["deviceID"])
+                neighbor.set_sys_name(l["systemName"])
+                neighbor.set_sys_description(l["systemDescription"])
+
+                mgmt_ip = l.get("MngAddrList").get("AddrEntry")
+                if mgmt_ip:
+                    # this can be a single entry, or a list of entries!
+                    if isinstance(mgmt_ip, list):
+                        dprint("LLDP Addr is LIST")
+                        for addr in mgmt_ip:
+                            dprint(f"  Addr entry = {addr}")
+                            self._set_lldp_mgmt_address(neighbor=neighbor, addr=addr)
+                    else:
+                        dprint(f"LLDP Addr is ITEM = {mgmt_ip}")
+                        self._set_lldp_mgmt_address(neighbor=neighbor, addr=mgmt_ip)
+
+                # capabilities need to be moved to binary, let's see if this works
+                neighbor.capabilities = int(l["systemCapabilitiesEnabled"], 2)
+
+                # add to device interface, we need to do this on the Connector (ie self.)
+                # to track lldp count:
+                self.add_neighbor_object(if_name=l["interfaceName"], neighbor=neighbor)
+
+
+        except Exception as err:
+            err_string = f"ERROR parsing LLDPMEDNeighborList: {err}"
+            dprint(err_string)
+            self.add_warning(warning=err_string)
+
         ################################
         # get LLDP Stats per interface #
         ################################
@@ -554,6 +665,25 @@ class ArubaInstantOnConnector(RESTConnector):
         # done...
         self._close_device()
         return True
+
+    def _set_lldp_mgmt_address(self, neighbor: NeighborDevice, addr: dict):
+        """ Set the NeigborDevice management address based on the info passed in.
+
+            Args:
+                neighbor (NeighborDevice):  the object to update
+                addr (dict):   dictionary with address info
+
+            Returns:
+                    n/a
+        """
+        match addr["addrSubtype"]:
+            case "1":
+                neighbor.set_management_address_v4(address=addr["addr"])
+            case "2":
+                neighbor.set_management_address_v6(address=addr["addr"])
+            case _:     # should not happen!
+                dprint("Management Address Type Unknown!")
+
 
     def _can_manage_interface(self, interface: Interface) -> bool:
         """
@@ -945,7 +1075,7 @@ class ArubaInstantOnConnector(RESTConnector):
                 })
                 login_uri = f"{self._session_id}/htdocs/login/system.xml?{query_string}"
                 self._get(path=login_uri, message="Login get request", add_timing=False)
-                
+
                 if self.response.status_code != 200:
                     dprint("ERROR Authenticating!")
                     self.error.description = "Login Error. Check your username and password!"
