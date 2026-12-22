@@ -1080,6 +1080,35 @@ snmp_mib_variables["ieee8021QBridgePvid"] = ieee8021QBridgePvid
 # ieee8021QBridgePortMvrpEnabledStatus = '.1.3.111.2.802.1.1.4.1.4.5.1.4'
 
 
+# 802.1X Authentication is read from the IEEE standard IEEE8021-PAE-MIB
+# https://www.ieee802.org/1/files/public/MIBs/IEEE8021-PAE-MIB-200406220000Z.mib
+# This defines "The Port Access Entity module for managing IEEE 802.1X."
+#
+# ieee8021paeMIB = ".1.0.8802.1.1.1"
+#
+# Note that all entities are indexed by ifIndex!
+#
+# here are some "interesting" items we are NOT using:
+#
+# # Shows current authorization state (1 = authorized, 2 = unauthorized). [1]
+# dot1xAuthAuthControlledPortStatus = ".1.0.8802.1.1.1.1.2.1.1.5"
+# # Shows the authenticator state machine:
+# # (1 = initialize, 2 = disconnected, 3 = connecting, 4 = authenticating, 5 = authenticated,
+# #  6 = aborting, 7 = held, 8 = forceAuth, 9 = forceUnauth)
+# dot1xAuthPaeState = ".1.0.8802.1.1.1.1.2.1.1.1"
+# # Bitmask showing whether the port hardware/firmware supports authenticator (0) or supplicant (1) roles,
+# # not whether 802.1X is turned on.
+# dot1xPaePortCapabilities = ".1.0.8802.1.1.1.1.1.2.1.3"
+#
+# shows if port is in 802.1X mode
+dot1xAuthAuthControlledPortControl = ".1.0.8802.1.1.1.1.2.1.1.6"
+snmp_mib_variables["dot1xAuthAuthControlledPortControl"] = dot1xAuthAuthControlledPortControl
+# SYNTAX: PaeControlledPortControl = 
+# dot1x_forceUnauthorized = 1     # Port stays blocked/unauthorized.
+dot1x_auto = 2                  # Active 802.1X authentication mode is enabled on the port.
+# dot1x_forceAuthorized = 3       # Port is forced open without 802.1X authentication (often the default)
+
+
 #
 # LLDP related
 # defined by IEEE, see https://www.ieee802.org/1/files/public/MIBs/LLDP-MIB-200505060000Z.mib
