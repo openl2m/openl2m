@@ -183,6 +183,7 @@ from switches.connect.snmp.constants import (
     vlan_destroy,
 )
 from switches.connect.snmp.utils import (
+    hex_string_to_bytes,
     hex_string_to_ethernet,
     hex_string_to_ip,
     decimal_to_hex_string_ethernet,
@@ -3657,8 +3658,14 @@ class SnmpConnector(Connector):
             if_index = self._get_if_index_from_port_id(int(port_id))
             if if_index in self.interfaces and lldp_index in self.interfaces[if_index].lldp:
                 # now update with system capabilities
-                cap_bytes = bytes(val, "utf-8")
-                # self.interfaces[if_index].lldp[lldp_index].capabilities = cap_bytes
+                #
+                # Old EzSNmp v1 method:
+                # cap_bytes = bytes(val, "utf-8")
+                # # self.interfaces[if_index].lldp[lldp_index].capabilities = cap_bytes
+                # self.interfaces[if_index].lldp[lldp_index].capabilities = int(cap_bytes[0])
+                #
+                # with EzSnmp 2, this returns a hexadecimal string e.g. '20 00' for Switch Capabilities
+                cap_bytes = hex_string_to_bytes(val)
                 self.interfaces[if_index].lldp[lldp_index].capabilities = int(cap_bytes[0])
             return True
 

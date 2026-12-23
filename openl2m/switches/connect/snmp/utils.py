@@ -83,6 +83,33 @@ def decimal_to_hex_string_ethernet(decimals: str) -> str:
 #         return str(eth)
 #     return ""
 
+# EzSnmp v2 "bytes as string" conversion to byte value.
+def hex_string_to_bytes(hex_string: str) -> bytes:
+    """
+    Convert a space-separated hex string "20 00" into a bytes value.
+    
+    Args:
+        hex_string(str): string of hexadecimal byte values.
+
+    Returns:
+        (bytes):    the byte value of hex_string
+    """
+    dprint(f"hex_string_to_bytes('{hex_string}')")
+    # this could also be an empty string " ", meaning all bits 0 !
+    if not hex_string.strip():
+        dprint("  empty - return 0x00")
+        return b'\x00'
+    if len(hex_string) == 1:
+        dprint("  single char !")
+        # single character, likely a 'printable' value, so convert to byte
+        return hex_string.encode("utf-8")
+    # remaining should be real hex string
+    try:
+        dprint("  trying .fromhex()")
+        return bytes.fromhex(hex_string)
+    except Exception as err:
+        dprint(f"  ERROR - returning 0x00: {err}")
+        return b'\x00'
 
 # EsSnmp v2 "ethernet" snmp return value parsing.
 def hex_string_to_ethernet(hex_string: str) -> str:
