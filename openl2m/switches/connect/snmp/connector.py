@@ -148,6 +148,8 @@ from switches.connect.snmp.constants import (
     ipNetToMediaPhysAddress,
     ipNetToPhysicalPhysAddress,
     ipv6AddrPfxLength,
+    dot1xAuthAuthControlledPortControl,
+    DOT1X_AUTO,
     lldpRemChassisId,
     lldpRemChassisIdSubtype,
     lldpRemManAddrIfSubtype,
@@ -1178,7 +1180,10 @@ class SnmpConnector(Connector):
                                 self._map_poe_port_entries_to_interface()
                                 # get interface transceiver data. Don't care if this fails.
                                 self._get_interface_transceiver_types()
-                                return True
+                                # get 802.1X port authentication data
+                                retval = self._get_dot1x_data()
+                                if retval != -1:
+                                    return True
         return False
 
     def get_my_client_data(self) -> bool:
@@ -1633,6 +1638,16 @@ class SnmpConnector(Connector):
         # technically, we have to first read the mapping in ifMauIfIndex to get ifIndex
         # but all implementations we've seen use the ifIndex in the OID....so we can parse direct.
         retval = self.get_snmp_branch(branch_name="ifMauType", parser=self._parse_mibs_if_mau_type)
+        if retval < 0:
+            self.add_warning("Error getting 'Interfaces MAU (Transceiver) data'")
+        return retval
+
+    def _get_dot1x_data(self) -> int:
+        """
+        Read the IEEE 802.1X port authentication settings, if supported.
+        Returns 1 on success (including nothing found), -1 on failure.
+        """
+        retval = self.get_snmp_branch(branch_name="dot1xAuthAuthControlledPortControl", parser=self._parse_mibs_ieee_dot1x)
         if retval < 0:
             self.add_warning("Error getting 'Interfaces MAU (Transceiver) data'")
         return retval
@@ -4006,6 +4021,18 @@ class SnmpConnector(Connector):
 
         # we did not parse:
         return False
+
+
+    def _parse_mibs_ieee_dot1x(self, oid: str, val: str) -> bool:
+        """
+        parse the IEEE8021-PAE-MIB for ports configured for 802.1x authentication.
+        """
+        dprint("_parse_mibs_ieee_dot1x()")
+
+        sub_oid = oid_in_branch(mib_branch=dot1xAuthAuthControlledPortControl, oid=oid)
+        # only interesting if state is AUTO:
+        if sub_oid and int(val) == DOT1X_AUTO:       
+            dprint("DOT1X_AUTO found!")
 
     #################################################################
     #                                                               #

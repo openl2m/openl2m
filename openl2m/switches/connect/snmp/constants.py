@@ -1105,7 +1105,7 @@ dot1xAuthAuthControlledPortControl = ".1.0.8802.1.1.1.1.2.1.1.6"
 snmp_mib_variables["dot1xAuthAuthControlledPortControl"] = dot1xAuthAuthControlledPortControl
 # SYNTAX: PaeControlledPortControl = 
 # dot1x_forceUnauthorized = 1     # Port stays blocked/unauthorized.
-dot1x_auto = 2                  # Active 802.1X authentication mode is enabled on the port.
+DOT1X_AUTO = 2                  # Active 802.1X authentication mode is enabled on the port.
 # dot1x_forceAuthorized = 3       # Port is forced open without 802.1X authentication (often the default)
 
 
