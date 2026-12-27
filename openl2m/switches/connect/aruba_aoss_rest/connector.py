@@ -684,7 +684,7 @@ class ArubaAOSsRestConnector(RESTConnector):
                 iface = self.get_interface_by_key(key=nb["local_port"])
                 if iface:
                     count += 1
-                    neighbor = NeighborDevice(lldp_index=count)
+                    neighbor = NeighborDevice(index=count)
 
                     if nb["chassis_type"] == "RCT_MAC_ADDRESS":
                         # chassis mac address, sent with spaces (go figure!)

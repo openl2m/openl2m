@@ -499,14 +499,13 @@ class NeighborDevice:
     Class to represents an lldp neighbor, and whatever we know about it.
     """
 
-    # def __init__(self, lldp_index, if_index):
-    def __init__(self, lldp_index: str):
+    def __init__(self, index: str) -> None:
+        """Initialize a neighbor.
+
+        Args:
+            index: Key identifying this neighbor on the local interface.
         """
-        Initialize the object, requires the lldp index
-        """
-        self.index: str = lldp_index  # 'string' remainder of OID that is unique per remote device
-        # self.if_index = int(if_index)
-        # the above can be set from lldp data via SNMP, when these three fields are found:
+        self.index: str = index
         self.chassis_type: int = 0  # integer, LldpChassisIdSubtype.
         # If chassis_string_type is set to IANA_TYPE_IPV4 or IANA_TYPE_IPV6, then
         # chassis_string is assumed to be a string with the IP4/6 address set.

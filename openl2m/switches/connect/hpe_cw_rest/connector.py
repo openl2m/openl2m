@@ -1057,7 +1057,7 @@ class HPECwRestConnector(RESTConnector):
         # get an OpenL2M NeighborDevice()
         # Note: "NeighborIndex" is unique PER INTERFACE, and can be used as the index
         # it is also the key to match with more data from "LLDP/NbBasicInfos", "LLDP/NbSysCaps" and "LLDP/NbManageAddresses"
-        neighbor = NeighborDevice(lldp_index=nb["NeighborIndex"])
+        neighbor = NeighborDevice(index=nb["NeighborIndex"])
         neighbor.set_chassis_string(nb["ChassisId"])
         neighbor.set_sys_name(nb["SystemName"])
         neighbor.port_name = nb["PortId"]
